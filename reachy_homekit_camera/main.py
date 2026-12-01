@@ -31,7 +31,7 @@ except ImportError:  # the app also runs without a robot, via --mock
 
 
 class ReachyHomekitApp(ReachyMiniApp):
-        """Daemon entry point. `python -m reachy_homekit_camera.main` calls wrapped_run."""
+    """Daemon entry point. `python -m reachy_homekit_camera.main` calls wrapped_run."""
 
     def __init__(self, config: AppConfig | None = None, running_on_wireless: bool = False) -> None:
         from reachy_homekit_camera.config import load_config

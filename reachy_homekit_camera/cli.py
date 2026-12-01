@@ -51,4 +51,4 @@ def _enroll(argv: list[str]) -> None:
     person = Gallery(config.data_dir() / "faces.json", config.faces.threshold, config.faces.max_samples).enroll(
         args.name, embedding
     )
-        print(f"Enrolled: {person.name} ({person.id}), {len(person.embeddings)} sample(s).")
+    print(f"Enrolled: {person.name} ({person.id}), {len(person.embeddings)} sample(s).")
