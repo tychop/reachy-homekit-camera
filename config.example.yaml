@@ -75,7 +75,6 @@ web:
   host: 0.0.0.0
   port: 8091
 
+# Detection makes no sound. alert.say is unused.
 alert:
-  say: true
-  unknown_text: "Onbekend persoon gedetecteerd"
-  known_text: "{name} is gezien"
+  say: false

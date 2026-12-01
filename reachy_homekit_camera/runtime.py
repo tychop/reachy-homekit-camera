@@ -8,7 +8,6 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from reachy_homekit_camera.audio import speak_to_wav, write_chirp
 from reachy_homekit_camera.config import AppConfig
 from reachy_homekit_camera.controller import GuardController, GuardSettings
 from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_available
@@ -66,7 +65,6 @@ class Runtime:
         self._motion_published = False
         self._lock = threading.Lock()
         self._enroll_until = 0.0
-        self._last_alert = -1e9
         self.face = FaceHit(None, False, 0.0)
         self.last_event: dict | None = None
         self.decision_view: dict = {}
@@ -77,7 +75,6 @@ class Runtime:
         self.controller.detection_enabled = self.detection_on
         self._detection_char = None
         self.mover = MoveGate()
-        self._chirp = write_chirp(config.data_dir() / "chirp.wav")
         self.driver = None
         self.camera = None
         self.homekit_root = None
@@ -452,36 +449,6 @@ class Runtime:
             "known": hit.known,
             "name": hit.name,
         }
-        if mono - self._last_alert < self.config.guard.alert_cooldown_s:
-            return
-        self._last_alert = mono
-        reason = f"detectie:{kind}"
-        if hit.known and hit.name:
-            reason = f"{reason} naam={hit.name}"
-        else:
-            reason = f"{reason} onbekend"
-        threading.Thread(target=self._play, args=(hit, reason), daemon=True).start()
-
-    def _play(self, hit: FaceHit, reason: str) -> None:
-        path = self._chirp
-        if self.config.alert.say:
-            if hit.known and hit.name:
-                text = self.config.alert.known_text.format(name=hit.name)
-            else:
-                text = self.config.alert.unknown_text
-            spoken = self.config.data_dir() / "alert.wav"
-            if speak_to_wav(text, spoken):
-                path = spoken
-        self.motion.note(
-            {"kind": "sound", "which": str(path), "reason": reason},
-            f"sound {path} reason={reason}",
-        )
-        try:
-            self.robot.play_sound(str(path))
-        except Exception:  # noqa: BLE001
-            log.exception("Geluid afspelen faalde")
-
-
 def _schedule_public(config: AppConfig) -> list[dict]:
     from reachy_homekit_camera.guard import format_clock
 

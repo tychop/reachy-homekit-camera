@@ -27,7 +27,7 @@ So this app uses HAP-python, with one software H.264 encode (ffmpeg libx264, ult
 - A Reachy Mini Wireless, daemon running, on the same LAN as the iPhone.
 - A home hub (HomePod, Apple TV, or iPad) and iCloud+ for HKSV recordings. Without a hub you still get live view after pairing, but no recording.
 - `ffmpeg` with libx264 on the robot. Without ffmpeg, snapshots, motion, and the switch still work; live view and recording fragments do not.
-- Optional: `espeak-ng` for a spoken sentence, `opencv-python-headless` for real face detection.
+- Optional: `opencv-python-headless` for real face detection. Detection itself makes no sound.
 
 ## Hostnamen
 
@@ -99,7 +99,7 @@ By default it stays awake for the whole app run (`guard.idle_sleep_s: 0`). Set t
 
 While guarding, a patrol runs (poses in degrees, the same yaw and pitch as `create_head_pose`). Motion or speech turns the head that way. For as long as the head itself is moving, plus a short tail (`mask_tail_s`), no motion event goes to HomeKit. That way HKSV does not record its own head.
 
-On an event: motion sensor on (notification + recording if the hub is set that way), a sound or `espeak-ng` in Dutch, and a local known/unknown label.
+On an event: motion sensor on (notification + recording if the hub is set that way) and a local known/unknown label. No beep and no speech. The wake sound at startup still comes from the SDK.
 
 ## SDK-grens
 

@@ -34,6 +34,37 @@ def test_detection_off_skips_turns_sounds_and_motion_but_patrols():
     assert decision.head.yaw_deg == 15
 
 
+def test_detection_does_not_play_a_sound(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    from reachy_homekit_camera.config import from_dict
+    from reachy_homekit_camera.controller import Decision
+    from reachy_homekit_camera.robot import MockRobot
+    from reachy_homekit_camera.runtime import Runtime
+
+    robot = MockRobot()
+    runtime = Runtime(from_dict({}), robot, threading.Event(), "127.0.0.1")
+    runtime._alert(
+        0.0,
+        None,
+        Decision(
+            guarding=True,
+            schedule_open=True,
+            wake=False,
+            sleep=False,
+            motion_latched=True,
+            motion_rising=True,
+            suppressed=False,
+            visual=True,
+            speech=False,
+            masked=False,
+            head=None,
+        ),
+    )
+    assert robot.sounds == []
+
+
 def test_detection_on_still_turns_toward_motion():
     controller = guard(True)
     decision = controller.tick(NOW, 5.0, motion_score=100, cx=-0.8, cy=0.2)

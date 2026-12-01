@@ -90,7 +90,7 @@ class WebConfig:
 
 @dataclass
 class AlertConfig:
-    say: bool = True
+    say: bool = False
     unknown_text: str = "Onbekend persoon gedetecteerd"
     known_text: str = "{name} is gezien"
 
@@ -219,7 +219,7 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
         ),
         web=WebConfig(host=str(web.get("host") or "0.0.0.0"), port=int(web.get("port") or 8091)),
         alert=AlertConfig(
-            say=bool(alert.get("say", True)),
+            say=bool(alert.get("say", False)),
             unknown_text=str(alert.get("unknown_text") or "Onbekend persoon gedetecteerd"),
             known_text=str(alert.get("known_text") or "{name} is gezien"),
         ),
