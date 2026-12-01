@@ -10,6 +10,17 @@ import struct
 from dataclasses import dataclass
 
 TIMESCALE = 90_000
+VIDEO_TRACK_ID = 1
+AUDIO_TRACK_ID = 2
+
+
+@dataclass(frozen=True)
+class AudioTrack:
+    """AAC audio track: AudioSpecificConfig bytes, sample rate in Hz, channel count."""
+
+    config: bytes
+    sample_rate: int = 16_000
+    channels: int = 1
 
 
 def box(tag: bytes, payload: bytes) -> bytes:
@@ -55,7 +66,58 @@ def _avc1(width: int, height: int, sps: bytes, pps: bytes) -> bytes:
     return box(b"avc1", reserved + data_ref + visual + box(b"avcC", avcc(sps, pps)))
 
 
-def build_init_segment(sps: bytes, pps: bytes, width: int, height: int) -> bytes:
+def _esds(config: bytes) -> bytes:
+    """MPEG-4 elementary stream descriptor for AAC (object type 0x40)."""
+
+    decoder_specific = bytes([0x05, len(config)]) + config
+    decoder_config = bytes([0x04, 13 + len(decoder_specific), 0x40, 0x15]) + b"\x00\x00\x00"
+    decoder_config += struct.pack(">II", 0, 0) + decoder_specific
+    sl_config = bytes([0x06, 0x01, 0x02])
+    es = struct.pack(">HB", AUDIO_TRACK_ID, 0) + decoder_config + sl_config
+    return fullbox(b"esds", 0, 0, bytes([0x03, len(es)]) + es)
+
+
+def _mp4a(config: bytes, sample_rate: int, channels: int) -> bytes:
+    body = b"\x00" * 6 + struct.pack(">H", 1)
+    body += b"\x00" * 8 + struct.pack(">HHHH", channels, 16, 0, 0)
+    body += struct.pack(">I", sample_rate << 16)
+    return box(b"mp4a", body + _esds(config))
+
+
+def _audio_trak(audio: AudioTrack) -> bytes:
+    tkhd = fullbox(
+        b"tkhd",
+        0,
+        0x7,
+        struct.pack(">II", 0, 0)
+        + struct.pack(">I", AUDIO_TRACK_ID)
+        + struct.pack(">I", 0)
+        + struct.pack(">I", 0)
+        + b"\x00" * 8
+        + struct.pack(">HHHH", 0, 0, 0x0100, 0)
+        + struct.pack(">9I", 0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000)
+        + struct.pack(">II", 0, 0),
+    )
+    mdhd = fullbox(b"mdhd", 0, 0, struct.pack(">IIIIHH", 0, 0, audio.sample_rate, 0, 0x55C4, 0))
+    hdlr = fullbox(b"hdlr", 0, 0, struct.pack(">I", 0) + b"soun" + b"\x00" * 12 + b"SoundHandler\x00")
+    smhd = fullbox(b"smhd", 0, 0, struct.pack(">HH", 0, 0))
+    dref = fullbox(b"dref", 0, 0, struct.pack(">I", 1) + fullbox(b"url ", 0, 1, b""))
+    stsd = fullbox(
+        b"stsd", 0, 0, struct.pack(">I", 1) + _mp4a(audio.config, audio.sample_rate, audio.channels)
+    )
+    stbl = box(
+        b"stbl",
+        stsd
+        + fullbox(b"stts", 0, 0, struct.pack(">I", 0))
+        + fullbox(b"stsc", 0, 0, struct.pack(">I", 0))
+        + fullbox(b"stsz", 0, 0, struct.pack(">II", 0, 0))
+        + fullbox(b"stco", 0, 0, struct.pack(">I", 0)),
+    )
+    minf = box(b"minf", smhd + box(b"dinf", dref) + stbl)
+    return box(b"trak", tkhd + box(b"mdia", mdhd + hdlr + minf))
+
+
+def build_init_segment(sps: bytes, pps: bytes, width: int, height: int, audio: AudioTrack | None = None) -> bytes:
     ftyp = box(b"ftyp", b"iso5" + struct.pack(">I", 0) + b"iso5" + b"avc1" + b"mp41")
     mvhd = fullbox(
         b"mvhd",
@@ -77,7 +139,7 @@ def build_init_segment(sps: bytes, pps: bytes, width: int, height: int) -> bytes
             0x40000000,
         )
         + b"\x00" * 24
-        + struct.pack(">I", 2),
+        + struct.pack(">I", 3 if audio else 2),
     )
     tkhd = fullbox(
         b"tkhd",
@@ -118,8 +180,12 @@ def build_init_segment(sps: bytes, pps: bytes, width: int, height: int) -> bytes
     mdia = box(b"mdia", mdhd + hdlr + minf)
     trak = box(b"trak", tkhd + mdia)
     trex = fullbox(b"trex", 0, 0, struct.pack(">IIIII", 1, 1, 0, 0, 0))
+    traks = trak
+    if audio:
+        traks += _audio_trak(audio)
+        trex += fullbox(b"trex", 0, 0, struct.pack(">IIIII", AUDIO_TRACK_ID, 1, 0, 0, 0))
     mvex = box(b"mvex", trex)
-    moov = box(b"moov", mvhd + trak + mvex)
+    moov = box(b"moov", mvhd + traks + mvex)
     return ftyp + moov
 
 
@@ -130,34 +196,44 @@ class FrameSample:
     is_sync: bool
 
 
-def build_fragment(sequence: int, base_decode_time: int, samples: list[FrameSample]) -> bytes:
-    if not samples:
-        return b""
-    sample_count = len(samples)
-    # moof = header + mfhd + traf; traf = header + tfhd + tfdt + trun
-    mfhd_size = 16
-    tfhd_size = 16  # fullbox + track id, flag default-base-is-moof
-    tfdt_size = 20  # version 1 + 64-bit time
-    trun_size = 8 + 4 + 4 + 4 + sample_count * 12
-    traf_size = 8 + tfhd_size + tfdt_size + trun_size
-    moof_size = 8 + mfhd_size + traf_size
-    data_offset = moof_size + 8
-
-    mfhd = fullbox(b"mfhd", 0, 0, struct.pack(">I", sequence))
-    tfhd = fullbox(b"tfhd", 0, 0x020000, struct.pack(">I", 1))
+def _traf(track_id: int, base_decode_time: int, samples: list[FrameSample], data_offset: int) -> bytes:
+    tfhd = fullbox(b"tfhd", 0, 0x020000, struct.pack(">I", track_id))
     tfdt = fullbox(b"tfdt", 1, 0, struct.pack(">Q", base_decode_time))
-    trun_body = struct.pack(">II", sample_count, data_offset)
+    trun_body = struct.pack(">II", len(samples), data_offset)
     for sample in samples:
         flags = 0x02000000 if sample.is_sync else 0x01010000
         trun_body += struct.pack(">III", sample.duration, len(sample.data), flags)
     trun = fullbox(b"trun", 0, 0x701, trun_body)
-    traf = box(b"traf", tfhd + tfdt + trun)
-    moof = box(b"moof", mfhd + traf)
-    payload = b"".join(sample.data for sample in samples)
-    mdat = box(b"mdat", payload)
+    return box(b"traf", tfhd + tfdt + trun)
+
+
+def build_fragment(
+    sequence: int,
+    base_decode_time: int,
+    samples: list[FrameSample],
+    audio_base_decode_time: int = 0,
+    audio_samples: list[FrameSample] | None = None,
+) -> bytes:
+    """One moof + mdat. The audio samples (track 2, if any) follow the video samples in the mdat."""
+
+    if not samples:
+        return b""
+    tracks = [(VIDEO_TRACK_ID, base_decode_time, samples)]
+    if audio_samples:
+        tracks.append((AUDIO_TRACK_ID, audio_base_decode_time, audio_samples))
+    mfhd = fullbox(b"mfhd", 0, 0, struct.pack(">I", sequence))
+    # The trun data offsets depend on the moof size, so size it once with zero offsets.
+    moof_size = len(box(b"moof", mfhd + b"".join(_traf(t, b, s_, 0) for t, b, s_ in tracks)))
+    offset = moof_size + 8
+    trafs = b""
+    for track_id, base, track_samples in tracks:
+        trafs += _traf(track_id, base, track_samples, offset)
+        offset += sum(len(sample.data) for sample in track_samples)
+    moof = box(b"moof", mfhd + trafs)
     if len(moof) != moof_size:
         raise RuntimeError(f"moof size does not match: {len(moof)} != {moof_size}")
-    return moof + mdat
+    payload = b"".join(sample.data for _, _, track_samples in tracks for sample in track_samples)
+    return moof + box(b"mdat", payload)
 
 
 def samples_from_units(units, fps: int) -> tuple[list[FrameSample], int]:

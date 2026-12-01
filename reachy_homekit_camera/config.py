@@ -58,6 +58,8 @@ class CameraConfig:
     prebuffer_s: float = 4.0
     fragment_s: float = 2.0
     sensitivity: float = 0.55
+    audio: bool = True
+    audio_device: str = "reachymini_audio_src"
 
 
 @dataclass
@@ -220,6 +222,8 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             prebuffer_s=float(camera.get("prebuffer_s") or 4),
             fragment_s=float(camera.get("fragment_s") or 2),
             sensitivity=float(camera.get("sensitivity") if camera.get("sensitivity") is not None else 0.55),
+            audio=bool(camera.get("audio", True)),
+            audio_device=str(camera.get("audio_device") or "reachymini_audio_src"),
         ),
         guard=GuardConfig(
             timezone=timezone,
@@ -365,6 +369,8 @@ def to_dict(config: AppConfig) -> dict:
             "prebuffer_s": config.camera.prebuffer_s,
             "fragment_s": config.camera.fragment_s,
             "sensitivity": config.camera.sensitivity,
+            "audio": config.camera.audio,
+            "audio_device": config.camera.audio_device,
         },
         "faces": {"threshold": config.faces.threshold, "max_samples": config.faces.max_samples},
         "web": {"host": config.web.host, "port": config.web.port},

@@ -2,18 +2,50 @@
 
 from __future__ import annotations
 
+import math
 import queue
 import threading
+from collections import deque
 
-from reachy_homekit_camera.fmp4 import FrameSample, au_to_avcc, build_fragment, build_init_segment
+from reachy_homekit_camera.audio import AAC_FRAME_SAMPLES, SAMPLE_RATE, audio_specific_config
+from reachy_homekit_camera.fmp4 import (
+    AudioTrack,
+    FrameSample,
+    au_to_avcc,
+    build_fragment,
+    build_init_segment,
+)
 from reachy_homekit_camera.prebuffer import AccessUnit, Prebuffer
 
 TIMESCALE = 90_000
 
 
+class _Recording:
+    """One HKSV subscriber. `audio` decides which fragment variant it gets."""
+
+    def __init__(self, audio: bool) -> None:
+        self.queue: queue.Queue[bytes | None] = queue.Queue(maxsize=16)
+        self.audio = audio
+
+
 class Pipeline:
-    def __init__(self, fps: int, prebuffer_s: float, fragment_s: float, width: int, height: int) -> None:
+    def __init__(
+        self,
+        fps: int,
+        prebuffer_s: float,
+        fragment_s: float,
+        width: int,
+        height: int,
+        audio: bool = False,
+    ) -> None:
         self.fps = max(1, int(fps))
+        self.audio_enabled = bool(audio)
+        self._audio_track = AudioTrack(audio_specific_config(), SAMPLE_RATE, 1) if audio else None
+        # Raw AAC frames: a ring for the preroll, and the ones not yet in a fragment.
+        self._audio_ring: deque[bytes] = deque(maxlen=int(prebuffer_s * SAMPLE_RATE / AAC_FRAME_SAMPLES) + 8)
+        self._audio_pending: list[bytes] = []
+        self._audio_base = 0
+        self.init_segment_av: bytes | None = None
         self.fragment_s = fragment_s
         self.width = width
         self.height = height
@@ -28,7 +60,7 @@ class Pipeline:
         self._base = 0
         self._frame_ticks = max(1, TIMESCALE // self.fps)
         self._live: list[queue.Queue[bytes | None]] = []
-        self._record: list[queue.Queue[bytes | None]] = []
+        self._record: list[_Recording] = []
 
     def push(self, unit: AccessUnit) -> None:
         with self._lock:
@@ -39,6 +71,10 @@ class Pipeline:
                 self._pps = unit.pps
             if self.init_segment is None and self._sps and self._pps:
                 self.init_segment = build_init_segment(self._sps, self._pps, self.width, self.height)
+                if self._audio_track is not None:
+                    self.init_segment_av = build_init_segment(
+                        self._sps, self._pps, self.width, self.height, self._audio_track
+                    )
             for subscriber in self._live:
                 _offer(subscriber, unit.annexb)
             if self.init_segment is None:
@@ -60,25 +96,56 @@ class Pipeline:
             if q in self._live:
                 self._live.remove(q)
 
-    def subscribe_recording(self) -> tuple[bytes | None, list[bytes], queue.Queue[bytes | None]]:
-        q: queue.Queue[bytes | None] = queue.Queue(maxsize=16)
-        with self._lock:
-            init = self.init_segment
-            preroll = self._mux(self.prebuffer.snapshot())
-            self._record.append(q)
-        return init, preroll, q
+    def push_audio(self, frame: bytes) -> None:
+        """One raw AAC-LC frame (1024 samples at 16 kHz)."""
 
-    def unsubscribe_recording(self, q: queue.Queue) -> None:
+        if not self.audio_enabled:
+            return
         with self._lock:
-            if q in self._record:
-                self._record.remove(q)
-            _offer(q, None)
+            self._audio_ring.append(frame)
+            self._audio_pending.append(frame)
+            # Without a video fragment to flush into, do not let the list grow.
+            if len(self._audio_pending) > self._audio_ring.maxlen * 2:
+                del self._audio_pending[: -self._audio_ring.maxlen]
+
+    @property
+    def audio_ready(self) -> bool:
+        return self.audio_enabled and self.init_segment_av is not None and len(self._audio_ring) > 0
+
+    def subscribe_recording(self, audio: bool = False):
+        """Returns (init segment, preroll fragments, subscription).
+
+        With `audio` the init segment has an AAC track and every fragment carries
+        the matching audio samples. It falls back to video only while no audio
+        has arrived yet. The subscription's `.queue` delivers the later fragments.
+        """
+
+        with self._lock:
+            with_audio = bool(audio) and self.audio_ready
+            subscription = _Recording(with_audio)
+            # Start the audio clock where the video clock is, then run both on their own counts.
+            self._audio_base = self._base * SAMPLE_RATE // TIMESCALE
+            init = self.init_segment_av if with_audio else self.init_segment
+            units = self.prebuffer.snapshot()
+            preroll = self._mux(units, self._preroll_audio(units) if with_audio else None)
+            # The pending units are inside the preroll now; do not send them twice.
+            self._pending = []
+            self._pending_s = 0.0
+            self._audio_pending = []
+            self._record.append(subscription)
+        return init, preroll, subscription
+
+    def unsubscribe_recording(self, subscription: _Recording) -> None:
+        with self._lock:
+            if subscription in self._record:
+                self._record.remove(subscription)
+            _offer(subscription.queue, None)
 
     def close(self) -> None:
         with self._lock:
             if self._pending and self.init_segment is not None:
                 self._flush_locked()
-            for q in self._live + self._record:
+            for q in self._live + [item.queue for item in self._record]:
                 _offer(q, None)
             self._live.clear()
             self._record.clear()
@@ -87,22 +154,40 @@ class Pipeline:
         units = self._pending
         self._pending = []
         self._pending_s = 0.0
+        audio = self._audio_pending
+        self._audio_pending = []
         if not units:
             return
-        fragment = self._mux(units)
-        for subscriber in self._record:
-            for piece in fragment:
-                _offer(subscriber, piece)
+        if any(item.audio for item in self._record) and audio:
+            with_audio = self._mux(units, audio)
+            video_only = self._mux(units, None, advance=False)
+        else:
+            with_audio = []
+            video_only = self._mux(units, None)
+        for subscription in self._record:
+            for piece in with_audio if subscription.audio and with_audio else video_only:
+                _offer(subscription.queue, piece)
 
-    def _mux(self, units: list[AccessUnit]) -> list[bytes]:
+    def _preroll_audio(self, units: list[AccessUnit]) -> list[bytes]:
+        """The newest audio frames that cover as much time as the preroll video."""
+
+        seconds = sum(unit.duration_s for unit in units)
+        count = min(len(self._audio_ring), math.ceil(seconds * SAMPLE_RATE / AAC_FRAME_SAMPLES))
+        frames = list(self._audio_ring)
+        return frames[len(frames) - count :] if count else []
+
+    def _mux(self, units: list[AccessUnit], audio: list[bytes] | None, advance: bool = True) -> list[bytes]:
         if not units or self.init_segment is None:
             return []
         samples = [
             FrameSample(au_to_avcc(unit.nals), self._frame_ticks, unit.is_keyframe) for unit in units
         ]
-        fragment = build_fragment(self._sequence, self._base, samples)
-        self._sequence += 1
-        self._base += self._frame_ticks * len(units)
+        audio_samples = [FrameSample(frame, AAC_FRAME_SAMPLES, True) for frame in audio or []]
+        fragment = build_fragment(self._sequence, self._base, samples, self._audio_base, audio_samples)
+        if advance:
+            self._sequence += 1
+            self._base += self._frame_ticks * len(units)
+            self._audio_base += AAC_FRAME_SAMPLES * len(audio_samples)
         return [fragment] if fragment else []
 
 

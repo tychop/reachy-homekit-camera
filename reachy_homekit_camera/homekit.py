@@ -24,7 +24,12 @@ from pyhap.camera import (
 )
 from pyhap.const import CATEGORY_SWITCH
 from pyhap.hds_recording import RecordingPacket
-from pyhap.hksv_recording import MediaContainerConfiguration
+from pyhap.hksv_recording import (
+    AudioCodecConfiguration,
+    AudioCodecType,
+    AudioSampleRate,
+    MediaContainerConfiguration,
+)
 
 from reachy_homekit_camera import __version__
 
@@ -47,6 +52,8 @@ def camera_options(runtime) -> dict:
             "resolutions": [[camera.width, camera.height, camera.fps]],
         },
         "audio": {"codecs": [{"type": "OPUS", "samplerate": 16}]},
+        # The Home app shows a "Record audio" switch for the recording. On by default.
+        "recording_audio": bool(runtime.audio_enabled),
     }
 
 
@@ -68,6 +75,16 @@ class ReachyCamera(Camera):
             item.iframe_interval_ms = max(500, self._fragment_ms)
             item.profile = [VIDEO_CODEC_PARAM_PROFILE_ID_TYPES["BASELINE"][0]]
             item.level = [VIDEO_CODEC_PARAM_LEVEL_TYPES["TYPE3_1"][0]]
+        if self.runtime.audio_enabled:
+            # Exactly what the always-on AAC encoder produces: AAC-LC, mono, 16 kHz.
+            audio = [
+                AudioCodecConfiguration(
+                    codec_type=AudioCodecType.AAC_LC,
+                    channels=1,
+                    sample_rate=AudioSampleRate.KHZ_16,
+                    max_audio_bitrate_kbps=32,
+                )
+            ]
         return general, video, audio
 
     def get_snapshot(self, image_size):  # noqa: ANN001 - HAP-signatuur
@@ -85,13 +102,21 @@ class ReachyCamera(Camera):
         await self.stop_stream(session_info)
         return await self.start_stream(session_info, stream_config)
 
+    def _recording_with_audio(self) -> bool:
+        """True when the hub asked for audio in recordings and the microphone is running."""
+
+        try:
+            return bool(self.runtime.audio_enabled and self.recording_audio_active)
+        except Exception:  # noqa: BLE001 - never let this stop a recording
+            return False
+
     async def handle_recording_stream(self, stream_id: int):
         pipeline = self.runtime.pipeline
         init = None
         preroll: list[bytes] = []
         subscription = None
         for _ in range(40):
-            init, preroll, subscription = pipeline.subscribe_recording()
+            init, preroll, subscription = pipeline.subscribe_recording(audio=self._recording_with_audio())
             if init:
                 break
             pipeline.unsubscribe_recording(subscription)
@@ -104,7 +129,7 @@ class ReachyCamera(Camera):
             for fragment in preroll:
                 yield RecordingPacket(data=fragment)
             while True:
-                item = await asyncio.to_thread(subscription.get)
+                item = await asyncio.to_thread(subscription.queue.get)
                 if item is None:
                     yield RecordingPacket(data=b"", is_last=True)
                     return

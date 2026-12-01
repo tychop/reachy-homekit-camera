@@ -9,6 +9,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from reachy_homekit_camera.aiming import TURN_S, absolute_look
+from reachy_homekit_camera.audio import AacCapture, ffmpeg_available as audio_available
 from reachy_homekit_camera.config import AppConfig
 from reachy_homekit_camera.controller import GuardController, GuardSettings
 from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_available
@@ -53,11 +54,15 @@ class Runtime:
         self.advertise_ip = advertise_ip
         self.controller = GuardController(settings_from(config))
         camera = config.camera
-        self.pipeline = Pipeline(camera.fps, camera.prebuffer_s, camera.fragment_s, camera.width, camera.height)
+        self.audio_enabled = bool(camera.audio) and audio_available()
+        self.pipeline = Pipeline(
+            camera.fps, camera.prebuffer_s, camera.fragment_s, camera.width, camera.height, audio=self.audio_enabled
+        )
+        self.audio = AacCapture(camera.audio_device, self.pipeline.push_audio) if self.audio_enabled else None
         self.encoder = H264Encoder(
             self.pipeline, camera.width, camera.height, camera.fps, camera.bitrate_kbps, camera.gop_frames
         )
-        self.rtp = RtpSender(camera.fps)
+        self.rtp = RtpSender(camera.fps, camera.audio_device if self.audio_enabled else None)
         self.gallery = Gallery(config.data_dir() / "faces.json", config.faces.threshold, config.faces.max_samples)
         self.face_encoder = FaceEncoder()
         self._sleep_jpeg = sleep_jpeg(camera.width, camera.height)
@@ -128,6 +133,8 @@ class Runtime:
         The mask covers the wake move when guarding is already on.
         """
 
+        if self.audio is not None:
+            self.audio.start()
         self._idle_since = None
         self._asleep = False
         self.controller.prime(True)
@@ -178,6 +185,8 @@ class Runtime:
 
     def close(self) -> None:
         self.stop.set()
+        if self.audio is not None:
+            self.audio.stop()
         self.encoder.stop()
         self.pipeline.close()
         if self._thread is not None:
@@ -224,6 +233,11 @@ class Runtime:
             "faces": self.gallery.public_list(),
             "detector": self.face_encoder.detector,
             "encoder": {"running": self.encoder.running, "ffmpeg": ffmpeg_available()},
+            "audio": {
+                "enabled": self.audio_enabled,
+                "running": bool(self.audio and self.audio.running and not self.audio.error),
+                "error": self.audio.error if self.audio else "",
+            },
             "homekit": {
                 "pin": None if paired else pin,
                 "uri": None if paired else uri,

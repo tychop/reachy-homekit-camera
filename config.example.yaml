@@ -65,6 +65,8 @@ camera:
   prebuffer_s: 4
   fragment_s: 2
   sensitivity: 0.55
+  audio: true
+  audio_device: reachymini_audio_src
 
 faces:
   threshold: 0.82

@@ -135,7 +135,16 @@ Not tested in this workspace:
 - Whether a bridge (several accessories behind one code) is accepted by your iOS version for Secure Video. Set `homekit.bridge: false` if the camera pairs but does not offer recording; the switch is then on the camera
 - Heat, Wi-Fi contention between the daemon WebRTC and the HomeKit RTP, and motor wear from patrol
 - Whether `look_at_image` is calibrated on your daemon version (otherwise the yaw fallback path)
-- Colors (BGR/RGB) and whether iOS accepts the video without audio packets. The stream advertises Opus but sends video only, to avoid a second encode and the microphone lock
+- Colors (BGR/RGB), and whether the Home app plays the microphone audio (Opus over SRTP) and a hub accepts the AAC track in HKSV clips. The audio paths were tested on the robot against a local receiver and with ffprobe, not against a hub
+
+## Audio
+
+The microphone is read from the shared ALSA capture `reachymini_audio_src` (a `dsnoop` device from the robot's `/etc/asound.conf`), so it works while the daemon has the audio card open. Nothing is ever played.
+
+- **Live view:** one extra ffmpeg per viewing session encodes Opus (16 kHz mono, 24 kbit/s) and sends it as SRTP to the audio port the Home app negotiated.
+- **HKSV recordings:** one always-on ffmpeg encodes AAC-LC (16 kHz mono, 32 kbit/s) into the prebuffer. Fragments carry the audio track when the Home app's "Record audio" setting for the camera is on. Otherwise recordings stay video only.
+- **Config:** `camera.audio: false` turns all of it off. `camera.audio_device` changes the ALSA device.
+- `GET /api/status` has an `audio` block with `enabled`, `running`, and `error`.
 
 ## Risks
 

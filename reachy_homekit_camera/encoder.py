@@ -15,6 +15,7 @@ import threading
 
 import numpy as np
 
+from reachy_homekit_camera.audio import opus_rtp_command
 from reachy_homekit_camera.nal import AnnexBParser
 from reachy_homekit_camera.pipeline import Pipeline
 
@@ -147,10 +148,11 @@ class H264Encoder:
 
 
 class RtpSender:
-    """Copies annex-B into SRTP. No second encode."""
+    """Copies annex-B into SRTP (no second video encode) and adds microphone audio as Opus."""
 
-    def __init__(self, fps: int) -> None:
+    def __init__(self, fps: int, audio_device: str | None = None) -> None:
         self.fps = fps
+        self.audio_device = audio_device
 
     def start(self, session: dict, stream: dict, pipeline: Pipeline) -> bool:
         if not ffmpeg_available():
@@ -211,9 +213,30 @@ class RtpSender:
         thread = threading.Thread(target=_pump, args=(proc, q, prime), name="rtp-pump", daemon=True)
         session["rtp_thread"] = thread
         thread.start()
+        self._start_audio(session, stream, address)
         return True
 
+    def _start_audio(self, session: dict, stream: dict, address: str) -> None:
+        """Microphone to SRTP on the negotiated audio port. Video keeps running if this fails."""
+
+        if not self.audio_device or "a_port" not in stream or "a_srtp_key" not in stream:
+            return
+        try:
+            cmd = opus_rtp_command(self.audio_device, stream, address)
+            session["audio_proc"] = subprocess.Popen(
+                cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+        except (OSError, KeyError, ValueError):
+            log.exception("Audio ffmpeg did not start; the live view has no sound")
+
     def stop(self, session: dict, pipeline: Pipeline) -> None:
+        audio = session.pop("audio_proc", None)
+        if audio is not None and audio.poll() is None:
+            audio.terminate()
+            try:
+                audio.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                audio.kill()
         q = session.pop("rtp_queue", None)
         if q is not None:
             pipeline.unsubscribe_live(q)

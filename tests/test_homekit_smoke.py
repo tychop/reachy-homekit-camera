@@ -38,3 +38,25 @@ def test_camera_exposes_hksv_motion_and_the_guard_switch(tmp_path, monkeypatch):
         assert setup_uri(again.accessory) == uri
     finally:
         again.loop.close()
+
+
+def test_camera_advertises_aac_lc_recording_audio_and_opus_live_audio(tmp_path, monkeypatch):
+    from pyhap.hksv_recording import AudioSampleRate
+
+    from reachy_homekit_camera.homekit import camera_options
+
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    if not runtime.audio_enabled:
+        pytest.skip("ffmpeg is not installed")
+    driver, camera, _switch = make_driver(runtime)
+    try:
+        options = camera_options(runtime)
+        _general, _video, audio = camera._default_recording_configs(options)
+        assert [(item.codec_type.name, item.channels, item.sample_rate) for item in audio] == [
+            ("AAC_LC", 1, AudioSampleRate.KHZ_16)
+        ]
+        assert options["audio"]["codecs"][0]["type"] == "OPUS"
+        assert options["recording_audio"] is True
+    finally:
+        driver.loop.close()
