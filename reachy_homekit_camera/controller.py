@@ -44,6 +44,7 @@ class Decision:
     speech: bool
     masked: bool
     head: HeadCommand | None
+    notify_why: str = ""
 
 
 @dataclass
@@ -69,6 +70,46 @@ class GuardSettings:
 
         sensitivity = min(1.0, max(0.0, self.sensitivity))
         return 30.0 - sensitivity * 28.0
+
+
+def _notify(
+    *,
+    guarding: bool,
+    switch_on: bool,
+    schedule_open: bool,
+    detection_enabled: bool,
+    masked: bool,
+    visual_ready: bool,
+    sound: bool,
+    covers_frame: bool,
+    unstable: bool,
+) -> tuple[bool, str]:
+    """HomeKit motion only for a local blob, and only while guarding.
+
+    Guard is the switch (nobody home) and the schedule. Sound does not count.
+    """
+
+    if not switch_on and not schedule_open:
+        return False, "guard off and outside the schedule"
+    if not switch_on:
+        return False, "guard off"
+    if not schedule_open:
+        return False, "outside the schedule"
+    if not guarding:
+        return False, "not guarding"
+    if not detection_enabled:
+        return False, "detection off"
+    if masked and (visual_ready or sound or covers_frame or unstable):
+        return False, "own movement"
+    if visual_ready:
+        return True, "local motion"
+    if sound:
+        return False, "sound only"
+    if covers_frame:
+        return False, "motion across the whole frame"
+    if unstable:
+        return False, "motion not stable yet"
+    return False, "no motion"
 
 
 def _detector_why(decision: Decision) -> str:
@@ -154,15 +195,26 @@ class GuardController:
             self.sound_gate.samples.clear()
         if not act:
             self.motion_until = 0.0
-        detected = act and (visual_ready or sound_offset is not None) and not masked
-
+        notify, notify_why = _notify(
+            guarding=guarding,
+            switch_on=self.switch_on,
+            schedule_open=schedule_open,
+            detection_enabled=act,
+            masked=masked,
+            visual_ready=visual_ready,
+            sound=sound_offset is not None,
+            covers_frame=bool(covers_frame and above),
+            unstable=bool(above and not visual_ready and not covers_frame),
+        )
+        # Sound turns the head, but never raises a HomeKit or detection event.
         rising = False
-        if not guarding:
-            self.motion_until = 0.0
-        elif detected and mono >= self.motion_until:
+        if not notify:
+            if not guarding or not act:
+                self.motion_until = 0.0
+        elif mono >= self.motion_until:
             rising = True
             self.motion_until = mono + settings.motion_hold_s
-        latched = guarding and mono < self.motion_until
+        latched = notify or (guarding and act and mono < self.motion_until)
 
         head: HeadCommand | None = None
         if guarding and not masked:
@@ -196,11 +248,12 @@ class GuardController:
             speech=sound_offset is not None,
             masked=masked,
             head=head,
+            notify_why=notify_why,
         )
         why = _detector_why(decision)
         if not self.detection_enabled and (above or speech_flag):
             why = "detection off"
-        elif covers_frame and above:
+        elif covers_frame and above and (decision.head is None or decision.head.kind not in {"sound", "pixel"}):
             why = "motion across the whole frame"
         elif above and not visual_ready and act:
             why = "motion not stable yet"
@@ -217,6 +270,8 @@ class GuardController:
             bbox=bbox,
             region=region,
             why=why,
+            notify_why=notify_why,
+            notify=notify,
         )
         return decision
 
@@ -251,6 +306,8 @@ class GuardController:
                     "pitch_deg": None if head is None else head.pitch_deg,
                     "body_yaw_deg": None if head is None else head.body_yaw_deg,
                     "why": fields.get("why"),
+                    "notify": fields.get("notify"),
+                    "notify_why": fields.get("notify_why"),
                 }
             )
         except Exception:  # noqa: BLE001

@@ -245,6 +245,9 @@ class SdkRobot:
         try:
             _goto_target(self.mini, pose, body, duration_s)
         except Exception as exc:  # noqa: BLE001
+            if _late_move_tick(exc):
+                self._recovered_goto("goto", exc)
+                return
             self._trace_failure("goto", exc)
             raise
 
@@ -296,15 +299,27 @@ class SdkRobot:
         from reachy_homekit_camera.aiming import ANTENNA_DEG
 
         amp = math.radians(ANTENNA_DEG)
-        self._move_antennas([amp, -amp], 0.4)
-        self._move_antennas([0.0, 0.0], 0.6)
+        self._move_antennas([amp, -amp], 0.5)
+        time.sleep(0.05)
+        self._move_antennas([0.0, 0.0], 0.5)
 
     def _move_antennas(self, antennas: list[float], duration: float) -> None:
+        duration = _move_duration(duration)
         try:
             self.mini.goto_target(antennas=antennas, duration=duration, body_yaw=None, method="minjerk")
         except (TypeError, ValueError):
-            self.mini.goto_target(antennas=antennas, duration=duration, body_yaw=None)
+            try:
+                self.mini.goto_target(antennas=antennas, duration=duration, body_yaw=None)
+            except Exception as exc:  # noqa: BLE001
+                if _late_move_tick(exc):
+                    self._recovered_goto("antennas", exc)
+                    return
+                self._trace_failure("antennas", exc)
+                raise
         except Exception as exc:  # noqa: BLE001
+            if _late_move_tick(exc):
+                self._recovered_goto("antennas", exc)
+                return
             self._trace_failure("antennas", exc)
             raise
 
@@ -355,6 +370,15 @@ class SdkRobot:
             tracer(record, summary)
         except Exception:  # noqa: BLE001
             log.debug("motion trace faalde", exc_info=True)
+
+    def _recovered_goto(self, source: str, exc: BaseException) -> None:
+        """The daemon raises this when the clock is read just past duration. The pose is already there."""
+
+        text = f"{type(exc).__name__}: {exc}"
+        self._trace(
+            {"kind": "goto", "source": source, "recovered": True, "error": text},
+            f"goto recovered {source}: the move ended just after its duration",
+        )
 
     def _trace_failure(self, source: str, exc: BaseException) -> None:
         text = f"{type(exc).__name__}: {exc}"
@@ -407,8 +431,20 @@ def _head_pose(yaw_deg: float, pitch_deg: float):
     return create_head_pose(yaw=yaw_deg, pitch=pitch_deg, degrees=True)
 
 
+def _move_duration(duration: float) -> float:
+    """Een duur buiten (0, …] laat de daemon `time value is out of range [0,1]` zien."""
+
+    if not math.isfinite(duration) or duration <= 0:
+        return 0.5
+    return max(0.25, min(float(duration), 5.0))
+
+
+def _late_move_tick(exc: BaseException) -> bool:
+    return "time value is out of range" in str(exc)
+
+
 def _goto_target(mini, pose, body_yaw, duration: float) -> None:
-    kwargs = {"head": pose, "duration": max(0.05, duration), "body_yaw": body_yaw}
+    kwargs = {"head": pose, "duration": _move_duration(duration), "body_yaw": body_yaw}
     try:
         mini.goto_target(method="minjerk", **kwargs)
         return

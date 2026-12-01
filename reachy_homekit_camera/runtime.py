@@ -325,7 +325,7 @@ class Runtime:
         if self.camera is not None and decision.motion_latched != self._motion_published:
             self._motion_published = decision.motion_latched
             self.camera.publish_motion(decision.motion_latched)
-        if decision.motion_rising:
+        if decision.motion_rising and decision.visual:
             thumb = self._save_event_jpeg(frame, bbox) if frame is not None else None
             self.motion.note(
                 {
@@ -336,6 +336,7 @@ class Runtime:
                     "bbox": bbox,
                     "region": region,
                     "thumbnail": thumb,
+                    "notify_why": decision.notify_why,
                 },
                 f"detection score={score} region={region} bbox={bbox} image={thumb}",
             )
@@ -390,8 +391,21 @@ class Runtime:
                 self.motion.write({"kind": "pose", **sample})
 
     def _trace_detector(self, record: dict) -> None:
-        # Every tick, only in the jsonl file. The journal gets the commands.
-        self.motion.write(record)
+        # Every tick goes in the jsonl file. A suppressed notification also goes in the journal.
+        why = record.get("notify_why")
+        summary = None
+        if record.get("notify") is False and why in {
+            "guard off",
+            "outside the schedule",
+            "guard off and outside the schedule",
+            "detectie uit",
+            "sound only",
+        }:
+            summary = f"melding onderdrukt: {why}"
+        if summary:
+            self.motion.note(record, summary)
+        else:
+            self.motion.write(record)
 
     def _trace_patrol(self, event: dict) -> None:
         self.motion.note(
@@ -441,6 +455,9 @@ class Runtime:
         def run() -> None:
             self.robot.goto_pose(yaw, pitch, body, duration if not wiggle else TURN_S)
             if wiggle:
+                # De vorige goto_target moet echt klaar zijn. Meteen de volgende
+                # starten laat de daemon twee taken door elkaar halen.
+                time.sleep(0.05)
                 self.robot.wiggle_antennas()
 
         self.mover.submit(run)

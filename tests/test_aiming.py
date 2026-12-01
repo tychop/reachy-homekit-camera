@@ -110,6 +110,59 @@ def test_full_frame_motion_is_ignored_and_a_blob_returns_to_patrol():
     assert resumed.head.yaw_deg == 15
 
 
+def test_localized_motion_is_silent_outside_guarding():
+    schedule = Schedule("Europe/Amsterdam", (Window(frozenset({0}), 0, 60),))
+    settings = GuardSettings(schedule=schedule, poses=[], patrol_interval_s=30)
+    guard = GuardController(settings)
+    guard.prime(True)
+    guard.set_switch(True)
+    decision = None
+    for step in range(3):
+        decision = guard.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
+    assert decision is not None
+    assert not decision.guarding
+    assert not decision.motion_rising
+    assert not decision.motion_latched
+    assert decision.notify_why == "outside the schedule"
+    assert decision.head is None
+
+    home = GuardController(
+        GuardSettings(
+            schedule=Schedule("Europe/Amsterdam", (Window(frozenset(range(7)), 0, 24 * 60),)),
+            poses=[],
+            patrol_interval_s=30,
+        )
+    )
+    home.prime(True)
+    for step in range(3):
+        decision = home.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
+    assert decision is not None
+    assert decision.notify_why == "guard off"
+    assert not decision.motion_rising
+
+
+def test_late_goto_tick_does_not_abort_the_antenna_wiggle(monkeypatch):
+    monkeypatch.setattr("reachy_homekit_camera.robot._head_pose", lambda yaw, pitch: "pose")
+    from reachy_homekit_camera.robot import SdkRobot
+
+    class Mini:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def goto_target(self, **kwargs):
+            self.calls.append("head" if kwargs.get("head") is not None else "antennas")
+            if kwargs.get("head") is not None:
+                raise Exception("Task failed with error: time value is out of range [0,1]")
+
+    recorded = []
+    robot = SdkRobot(Mini(), "http://127.0.0.1:9")
+    robot.motion_trace = lambda record, summary=None: recorded.append(record)
+    robot.goto_pose(10, 0, None, 1.0)
+    robot.wiggle_antennas()
+    assert recorded and recorded[0]["kind"] == "goto" and recorded[0]["recovered"] is True
+    assert robot.mini.calls.count("antennas") == 2
+
+
 def test_detection_turn_is_absolute_and_wiggles_without_sound(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
     from reachy_homekit_camera.config import from_dict

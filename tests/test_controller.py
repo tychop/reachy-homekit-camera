@@ -48,12 +48,24 @@ def test_sound_uses_the_doa_yaw_mapping_and_ignores_a_stale_angle():
     assert stale.head is None
     heard = None
     for step in range(4):
-        heard = guard.tick(NOW, 2.0 + step * 0.5, speech=True, doa_rad=0.0, motion_score=0)
+        heard = guard.tick(
+            NOW,
+            2.0 + step * 0.5,
+            speech=True,
+            doa_rad=0.0,
+            motion_score=11,
+            cx=0.0,
+            cy=0.0,
+            bbox=[0, 0, 640, 480],
+        )
     assert heard is not None and heard.head is not None and heard.head.kind == "sound"
     assert heard.head.yaw_deg == 90
     assert heard.head.body_yaw_deg is None
     assert heard.head.doa_rad == 0.0
-    assert heard.motion_rising
+    assert not heard.motion_rising
+    assert not heard.motion_latched
+    assert heard.notify_why == "sound only"
+    assert not heard.visual
 
 
 def test_switch_off_clears_guarding_even_inside_the_schedule():
@@ -88,6 +100,7 @@ def test_front_sound_inside_the_deadzone_does_not_move():
     decision = None
     for step in range(4):
         decision = guard.tick(NOW, 3.0 + step * 0.5, speech=True, doa_rad=math.pi / 2, motion_score=0)
-    assert decision is not None and decision.motion_rising
+    assert decision is not None and not decision.motion_rising
+    assert decision.notify_why == "sound only"
     assert decision.head is not None and decision.head.kind == "sound"
     assert decision.head.yaw_deg == 0.0
