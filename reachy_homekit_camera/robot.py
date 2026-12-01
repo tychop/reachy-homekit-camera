@@ -1,9 +1,11 @@
 """Robot adapter. The SDK methods called here are in the Pollen docs.
 
 If the installed SDK does not have one, the call path catches that and falls
-dat en valt terug. `look_at_world` / `look_at_image` / `goto_target` /
-`create_head_pose` / `wake_up` / `goto_sleep` / `media.get_frame` /
-`media.get_DoA` / `media.play_sound` zijn gedocumenteerd. De REST-route
+back. `enable_motors` before `wake_up` (Pollen troubleshooting: wake_up plays
+the sound but does not enable torque), `look_at_world` / `look_at_image` /
+`goto_target` / `create_head_pose` / `goto_sleep` / `media.get_frame` /
+`media.get_DoA` / `media.play_sound` zijn gedocumenteerd. REST:
+`POST /api/motors/set_mode/enabled` en `GET /api/motors/status`. Ook
 `GET /api/state/doa` comes from the official DoA example (`angle`,
 `speech_detected`). `GET /api/daemon/status` → `backend_status.motor_control_mode`
 komt uit de Home Assistant-integratiedocs (awake = enabled of gravity_compensation).
@@ -174,7 +176,31 @@ class SdkRobot:
         self._doa: tuple[float, bool] | None = None
 
     def wake(self) -> None:
+        """Enable torque, then the wake pose. Otherwise you only hear the sound."""
+
+        self._enable_motors()
         self.mini.wake_up()
+        mode = read_motor_mode(self.base_url)
+        if mode == "disabled":
+            log.error(
+                "motor_control_mode is nog disabled na enable_motors + wake_up. "
+                "The head stays in the sleep pose and the camera looks into the body."
+            )
+        else:
+            log.info("motor_control_mode na wake: %s", mode)
+
+    def _enable_motors(self) -> None:
+        url = f"{self.base_url}/api/motors/set_mode/enabled"
+        if not post_json(url, {}):
+            log.warning("POST %s mislukte", url)
+        enable = getattr(self.mini, "enable_motors", None)
+        if not callable(enable):
+            log.warning("SDK has no enable_motors(); only the REST mode was set")
+            return
+        try:
+            enable()
+        except Exception:  # noqa: BLE001
+            log.exception("enable_motors() faalde")
 
     def sleep(self) -> None:
         self.mini.goto_sleep()
@@ -304,12 +330,35 @@ def read_doa(base_url: str) -> tuple[float, bool] | None:
         return None
 
 
-def read_awake(base_url: str) -> bool | None:
+def post_json(url: str, payload: dict, timeout: float = 2.0) -> bool:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return 200 <= getattr(response, "status", 0) < 300
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+
+def read_motor_mode(base_url: str) -> str | None:
+    """`enabled`, `disabled` or `gravity_compensation`, or None if the daemon is silent."""
+
+    motors = read_json(f"{base_url}/api/motors/status", timeout=0.6)
+    if isinstance(motors, dict) and isinstance(motors.get("mode"), str):
+        return motors["mode"]
     data = read_json(f"{base_url}/api/daemon/status", timeout=0.6)
     if not isinstance(data, dict):
         return None
-    backend = data.get("backend_status") or {}
-    mode = backend.get("motor_control_mode")
-    if not isinstance(mode, str):
+    mode = (data.get("backend_status") or {}).get("motor_control_mode")
+    return mode if isinstance(mode, str) else None
+
+
+def read_awake(base_url: str) -> bool | None:
+    mode = read_motor_mode(base_url)
+    if mode is None:
         return None
     return mode in {"enabled", "gravity_compensation"}

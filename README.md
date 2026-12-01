@@ -117,7 +117,7 @@ Niet zeker, daarom geïsoleerd:
 - `get_frame` is documented in Python only as “uint8, HxWx3”. The media stack describes raw BGR over IPC. The encoder assumes BGR. If the SDK is RGB, the colors in Home are swapped.
 - The 40° yaw limit and the 160° body limit are a software cap for the fallback path (`yaw = -(doa − π/2)`, remainder on the body). `look_at_world` / `look_at_image` do their own IK on the robot. The pitch sign of the pixel fallback path is an assumption.
 - `goto_target(..., method="minjerk")` follows the public examples. If the installed enum rejects a string, the adapter tries `InterpolationTechnique.MIN_JERK` and then the default.
-- The JS lifecycle says embed apps should not wake or sleep themselves. This Python app calls `wake_up()` at start even when Guard is off, and only sleeps if `idle_sleep_s` is greater than 0. The daemon often already wakes the robot before the app. Expect the wake sound once at start. Not tested whether that doubles with the daemon wake.
+- `wake_up()` alone does not enable the motors. The daemon accepts the pose, plays `wake_up.wav`, and leaves `motor_control_mode` at `disabled`. The head then hangs limp against the body and the camera looks black inward. Pollen's own troubleshooting: first `enable_motors()` (or `POST /api/motors/set_mode/enabled`), then `wake_up()`. This app does those two steps at startup.
 - Haar plus a 16×16 cosine is a household matcher, not a deep network. Without OpenCV there is only a center crop, usable for the mock and for a tightly framed photo, not as a detector.
 
 ## Niet getest op hardware
