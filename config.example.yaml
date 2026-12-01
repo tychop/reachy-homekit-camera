@@ -1,4 +1,4 @@
-# Reachy Guard. Kopieer naar ~/.config/reachy-guard/config.yaml om aan te passen.
+# Reachy Guard. Copy to ~/.config/reachy-guard/config.yaml to change it.
 # The default host is the mDNS name. DHCP may change the address.
 # Fallbacks: the router DNS name, and the last address seen on this network.
 
@@ -15,6 +15,7 @@ homekit:
   name: Reachy Mini
   bridge_name: Reachy Guard
   switch_name: Guard
+  detection_name: Detection
   port: 51827
   # true: a bridge with a separate switch accessory. false: the switch is on the camera.
   bridge: true

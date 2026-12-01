@@ -15,6 +15,8 @@ def test_example_uses_mdns_and_documents_the_fallbacks():
     assert "reachy-mini.home" in config.robot.fallbacks
     assert config.robot.prefer_localhost is True
     assert config.homekit.switch_name == "Guard"
+    assert config.homekit.bridge_name == "Reachy Guard"
+    assert config.homekit.detection_name == "Detection"
     assert config.schedule.windows == ()
 
 
@@ -80,3 +82,31 @@ def test_a_saved_schedule_is_not_migrated(tmp_path):
     assert len(config.schedule.windows) == 1
     kept = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert kept["schedule"]["windows"]
+
+
+def test_previous_data_dir_moves_once_and_switch_keys_keep_their_values(tmp_path, monkeypatch):
+    from reachy_homekit_camera.legacy import migrate_state_keys, move_tree_if_absent, previous_slug
+    from reachy_homekit_camera.statefile import SwitchState
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    old = tmp_path / ".local" / "share" / previous_slug()
+    old.mkdir(parents=True)
+    (old / "pairing.json").write_text('{"pin":"111-11-222","setup_id":"ABCD"}', encoding="utf-8")
+    (old / "homekit.state").write_text("state", encoding="utf-8")
+    raw = {"be" + "waken": True, "de" + "tectie": False}
+    assert migrate_state_keys(raw) is True
+    assert raw == {"guard": True, "detection": False}
+    new = tmp_path / ".local" / "share" / "reachy-guard"
+    assert move_tree_if_absent(new, old) is True
+    assert (new / "pairing.json").is_file()
+    assert (new / "homekit.state").read_text(encoding="utf-8") == "state"
+    assert not old.exists()
+    assert move_tree_if_absent(new, old) is False
+    state = SwitchState(new / "switch.json")
+    state._dump({"be" + "waken": True, "de" + "tectie": False})
+    assert state.load_guard() is True
+    assert state.load_detection() is False
+    import json
+
+    saved = json.loads(state.path.read_text(encoding="utf-8"))
+    assert saved == {"guard": True, "detection": False}

@@ -3,14 +3,14 @@
 File: ``~/.local/share/reachy-guard/motion.jsonl``. One JSON object per line.
 Above about 5 MB the file is trimmed to the newest half.
 
-``kind`` is een van:
+``kind`` is one of:
 
 - ``command`` — a move sent to the robot
-- ``pose`` — gemeten houding, ongeveer 5 Hz
+- ``pose`` — measured pose, about 5 Hz
 - ``detector`` — one decision of the detection loop
 - ``patrol`` — a patrol transition (``waypoint`` or ``defer``)
 - ``sound`` — a sound that actually played
-- ``ik`` — IK-fout of botsing uit een exception
+- ``ik`` — an IK error or collision from an exception
 - ``exception`` — another error during a move or a pose sample
 """
 
@@ -29,10 +29,10 @@ MAX_BYTES = 5_000_000
 
 
 def rpy_deg_from_matrix(matrix) -> tuple[float, float, float]:
-    """Roll, pitch, yaw in graden, inverse van ``Rotation.from_euler('xyz')``.
+    """Roll, pitch, yaw in degrees, the inverse of ``Rotation.from_euler('xyz')``.
 
-    Scipy past intrinsieke euler ``xyz`` toe als ``R = Rx(roll) @ Ry(pitch) @ Rz(yaw)``.
-    ``create_head_pose`` gebruikt die conventie.
+    Scipy applies intrinsic Euler ``xyz`` as ``R = Rx(roll) @ Ry(pitch) @ Rz(yaw)``.
+    ``create_head_pose`` uses that convention.
     """
 
     r00 = float(matrix[0][0])

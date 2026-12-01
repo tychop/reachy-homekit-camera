@@ -10,9 +10,18 @@ import yaml
 
 from reachy_homekit_camera.guard import Schedule, ScheduleError, Window, schedule_from_dict, window_from_dict
 from reachy_homekit_camera.host import DEFAULT_HOST, DOCUMENTED_FALLBACKS
+from reachy_homekit_camera.legacy import (
+    migrate_default_dirs,
+    previous_app_name,
+    previous_detection_name,
+    previous_env,
+    previous_known_text,
+    previous_switch_name,
+    previous_unknown_text,
+)
 from reachy_homekit_camera.patrol import Pose
 
-CONFIG_ENV = "REACHY_WACHT_CONFIG"
+CONFIG_ENV = "REACHY_GUARD_CONFIG"
 
 
 class ConfigError(ValueError):
@@ -32,6 +41,7 @@ class HomeKitConfig:
     name: str = "Reachy Mini"
     bridge_name: str = "Reachy Guard"
     switch_name: str = "Guard"
+    detection_name: str = "Detection"
     port: int = 51827
     bridge: bool = True
     pin: str | None = None
@@ -91,8 +101,8 @@ class WebConfig:
 @dataclass
 class AlertConfig:
     say: bool = False
-    unknown_text: str = "Onbekend persoon gedetecteerd"
-    known_text: str = "{name} is gezien"
+    unknown_text: str = "Unknown person detected"
+    known_text: str = "{name} was seen"
 
 
 @dataclass
@@ -110,7 +120,9 @@ class AppConfig:
     config_path: Path | None = None
 
     def data_dir(self) -> Path:
-        override = os.environ.get("REACHY_WACHT_DATA")
+        override = os.environ.get("REACHY_GUARD_DATA") or os.environ.get(previous_env("DATA"))
+        if not override:
+            migrate_default_dirs()
         path = Path(override).expanduser() if override else Path.home() / ".local" / "share" / "reachy-guard"
         path.mkdir(parents=True, exist_ok=True)
         return path
@@ -118,6 +130,7 @@ class AppConfig:
     def config_file(self) -> Path:
         if self.config_path is not None:
             return self.config_path
+        migrate_default_dirs()
         return Path.home() / ".config" / "reachy-guard" / "config.yaml"
 
 
@@ -190,8 +203,9 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
         ),
         homekit=HomeKitConfig(
             name=str(homekit.get("name") or "Reachy Mini"),
-            bridge_name=str(homekit.get("bridge_name") or "Reachy Guard"),
-            switch_name=str(homekit.get("switch_name") or "Guard"),
+            bridge_name=_display_name(homekit.get("bridge_name"), "Reachy Guard", previous_app_name()),
+            switch_name=_display_name(homekit.get("switch_name"), "Guard", previous_switch_name()),
+            detection_name=_display_name(homekit.get("detection_name"), "Detection", previous_detection_name()),
             port=int(homekit.get("port") or 51827),
             bridge=bool(homekit.get("bridge", True)),
             pin=str(pin) if pin else None,
@@ -235,15 +249,17 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
         web=WebConfig(host=str(web.get("host") or "0.0.0.0"), port=int(web.get("port") or 8091)),
         alert=AlertConfig(
             say=bool(alert.get("say", False)),
-            unknown_text=str(alert.get("unknown_text") or "Onbekend persoon gedetecteerd"),
-            known_text=str(alert.get("known_text") or "{name} is gezien"),
+            unknown_text=_display_name(alert.get("unknown_text"), "Unknown person detected", previous_unknown_text()),
+            known_text=_display_name(alert.get("known_text"), "{name} was seen", previous_known_text()),
         ),
         config_path=path,
     )
 
 
 def load_config(path: str | Path | None = None) -> AppConfig:
-    chosen = path or os.environ.get(CONFIG_ENV)
+    chosen = path or os.environ.get(CONFIG_ENV) or os.environ.get(previous_env("CONFIG"))
+    if not chosen:
+        migrate_default_dirs()
     if chosen:
         file = Path(chosen).expanduser()
         if not file.is_file():
@@ -257,6 +273,13 @@ def load_config(path: str | Path | None = None) -> AppConfig:
             raw = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
             return _load_raw(raw, candidate)
     return from_dict({})
+
+
+def _display_name(value, default: str, previous: str) -> str:
+    text = str(value).strip() if value else ""
+    if not text or text == previous:
+        return default
+    return text
 
 
 def _load_raw(raw: dict, file: Path) -> AppConfig:
@@ -303,6 +326,7 @@ def to_dict(config: AppConfig) -> dict:
             "name": config.homekit.name,
             "bridge_name": config.homekit.bridge_name,
             "switch_name": config.homekit.switch_name,
+            "detection_name": config.homekit.detection_name,
             "port": config.homekit.port,
             "bridge": config.homekit.bridge,
             "pin": config.homekit.pin,

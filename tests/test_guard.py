@@ -22,7 +22,7 @@ def test_guarding_is_switch_or_schedule():
     assert is_guarding(True, schedule, now)
     assert is_guarding(False, schedule, now)
     assert guard_reason(True, True) == "guard_switch"
-    assert guard_reason(False, True) == "schema"
+    assert guard_reason(False, True) == "schedule"
     assert guard_reason(False, False) is None
 
 
@@ -56,8 +56,8 @@ def test_empty_schedule_leaves_guarding_to_the_switch():
     assert guard_reason(True, False) == "guard_switch"
 
 
-def test_dutch_day_names_and_end_of_day():
-    window = window_from_dict({"days": ["ma", "zo"], "start": "00:00", "end": "24:00"})
+def test_day_names_and_end_of_day():
+    window = window_from_dict({"days": ["mon", "sun"], "start": "00:00", "end": "24:00"})
     assert 0 in window.days and 6 in window.days
     assert window.end_minute == 24 * 60
 

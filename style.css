@@ -10,5 +10,4 @@ body {
 main { width: min(38rem, calc(100% - 2rem)); }
 h1 { font-family: Palatino, Georgia, serif; font-weight: 500; font-size: 2.6rem; margin: 0.2rem 0 0.8rem; }
 .kicker { letter-spacing: 0.14em; text-transform: uppercase; color: #e0a045; font-size: 0.75rem; }
-.en { color: #b4aa98; }
 code { color: #e0a045; }

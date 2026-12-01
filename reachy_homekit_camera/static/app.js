@@ -1,5 +1,5 @@
 const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const dayLabel = { mon: "ma", tue: "di", wed: "wo", thu: "do", fri: "vr", sat: "za", sun: "zo" };
+const dayLabel = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 const $ = (id) => document.getElementById(id);
 let windows = [];
 let ready = false;
@@ -16,17 +16,17 @@ async function api(path, options) {
 }
 
 function showError(error) {
-  const node = $("fout");
+  const node = $("error");
   node.hidden = !error;
   node.textContent = error ? error.message || String(error) : "";
 }
 
 function renderWindows() {
-  const root = $("vensters");
+  const root = $("windows");
   root.replaceChildren();
   windows.forEach((window, index) => {
     const row = document.createElement("div");
-    row.className = "venster";
+    row.className = "window";
     const dayBox = document.createElement("div");
     dayBox.className = "days";
     days.forEach((day) => {
@@ -53,7 +53,7 @@ function renderWindows() {
     end.addEventListener("change", () => { window.end = end.value; });
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.textContent = "Weg";
+    remove.textContent = "Remove";
     remove.addEventListener("click", () => {
       windows.splice(index, 1);
       renderWindows();
@@ -65,55 +65,59 @@ function renderWindows() {
 
 function render(status) {
   if (!status.ready) {
-    $("pill").textContent = "robot verbinden…";
+    $("pill").textContent = "connecting to the robot…";
     return;
   }
   const pill = $("pill");
-  const reason = status.guard_reason === "schema" ? "Schedule on" : status.guard_reason === "guard" ? "Guard on" : "Not guarding";
+  const reason = status.guard_reason === "schedule"
+    ? "Schedule on"
+    : status.guard_reason === "guard_switch"
+      ? "Guard on"
+      : "Not guarding";
   pill.textContent = reason;
   pill.classList.toggle("on", status.guarding);
   const button = $("guard");
   button.setAttribute("aria-pressed", status.switch ? "true" : "false");
-  button.textContent = status.switch ? "Aan" : "Uit";
+  button.textContent = status.switch ? "On" : "Off";
   const detection = $("detection");
   if (detection) {
     const on = status.detection !== false;
     detection.setAttribute("aria-pressed", on ? "true" : "false");
     detection.textContent = on ? "On" : "Off";
   }
-  $("caption").textContent = status.guard_reason === "schema"
+  $("caption").textContent = status.guard_reason === "schedule"
     ? "Schedule open: patrol, motion, and recording, even while Guard is off."
     : status.guard_reason === "guard_switch"
       ? "Nobody home: patrol, motion, and recording."
       : "Not guarding. Live video stays on; patrol and recording do not.";
-  const face = status.face && status.face.known ? status.face.name : "onbekend";
+  const face = status.face && status.face.known ? status.face.name : "unknown";
   const event = status.last_event
-    ? `${status.last_event.kind}, ${status.last_event.known ? status.last_event.name : "onbekend"}`
+    ? `${status.last_event.kind}, ${status.last_event.known ? status.last_event.name : "unknown"}`
     : "nothing yet";
   $("facts").innerHTML = `
     <div><dt>Reason</dt><dd>${status.guard_reason || "none"}</dd></div>
-    <div><dt>Schema</dt><dd>${status.schedule_open ? "open" : "dicht"}</dd></div>
+    <div><dt>Schedule</dt><dd>${status.schedule_open ? "open" : "closed"}</dd></div>
     <div><dt>Motion</dt><dd>${status.motion ? "yes" : "no"}${status.suppressed ? " (suppressed)" : ""}</dd></div>
-    <div><dt>Laatste</dt><dd>${event}</dd></div>
-    <div><dt>Gezicht</dt><dd>${face}</dd></div>
+    <div><dt>Latest</dt><dd>${event}</dd></div>
+    <div><dt>Face</dt><dd>${face}</dd></div>
     <div><dt>Detector</dt><dd>${status.detector}</dd></div>
-    <div><dt>Encoder</dt><dd>${status.encoder.ffmpeg ? (status.encoder.running ? "bezig" : "klaar") : "ffmpeg ontbreekt"}</dd></div>`;
+    <div><dt>Encoder</dt><dd>${status.encoder.ffmpeg ? (status.encoder.running ? "running" : "ready") : "ffmpeg missing"}</dd></div>`;
   if (!ready) {
     windows = status.schedule.slice();
     renderWindows();
-    $("gevoelig").value = Math.round(status.sensitivity * 100);
-    $("gevoelig-label").textContent = $("gevoelig").value + "%";
+    $("sensitivity").value = Math.round(status.sensitivity * 100);
+    $("sensitivity-label").textContent = $("sensitivity").value + "%";
     $("tz").textContent = status.timezone;
     ready = true;
   }
-  const people = $("mensen");
+  const people = $("people");
   people.replaceChildren();
   (status.faces || []).forEach((person) => {
     const item = document.createElement("li");
     item.textContent = `${person.name} (${person.samples}) `;
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.textContent = "Verwijder";
+    remove.textContent = "Remove";
     remove.addEventListener("click", async () => {
       try {
         await api("/api/faces/" + person.id, { method: "DELETE" });
@@ -126,7 +130,7 @@ function render(status) {
   const home = $("homekit");
   const hk = status.homekit || {};
   if (hk.error) home.textContent = hk.error;
-  else if (hk.paired) home.textContent = "Gekoppeld met Apple Home.";
+  else if (hk.paired) home.textContent = "Paired with Apple Home.";
   else if (hk.pin) {
     home.replaceChildren();
     const line = document.createElement("p");
@@ -141,7 +145,7 @@ function render(status) {
       img.src = "/api/homekit/qr.png?ts=" + Date.now();
       home.append(img);
     }
-  } else home.textContent = "HomeKit start…";
+  } else home.textContent = "HomeKit is starting…";
   $("mock").hidden = !status.mock;
 }
 
@@ -157,43 +161,43 @@ $("detection").addEventListener("click", async () => {
   catch (error) { showError(error); }
 });
 
-$("gevoelig").addEventListener("change", async () => {
-  const value = Number($("gevoelig").value) / 100;
-  $("gevoelig-label").textContent = $("gevoelig").value + "%";
+$("sensitivity").addEventListener("change", async () => {
+  const value = Number($("sensitivity").value) / 100;
+  $("sensitivity-label").textContent = $("sensitivity").value + "%";
   try { await api("/api/sensitivity", { method: "POST", body: JSON.stringify({ value }) }); }
   catch (error) { showError(error); }
 });
 
-$("venster-toevoegen").addEventListener("click", () => {
+$("window-add").addEventListener("click", () => {
   windows.push({ days: [...days], start: "18:00", end: "23:00" });
   renderWindows();
 });
 
-$("schema-opslaan").addEventListener("click", async () => {
+$("schedule-save").addEventListener("click", async () => {
   try {
-    await api("/api/schema", { method: "POST", body: JSON.stringify({ windows }) });
+    await api("/api/schedule", { method: "POST", body: JSON.stringify({ windows }) });
     showError(null);
   } catch (error) { showError(error); }
 });
 
-$("inschrijven").addEventListener("submit", async (event) => {
+$("enroll").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     await api("/api/faces", { method: "POST", body: JSON.stringify({ name: $("person-name").value }) });
-    $("naam").value = "";
+    $("person-name").value = "";
     ready = false;
     showError(null);
   } catch (error) { showError(error); }
 });
 
-$("wakker").addEventListener("click", async () => {
-  try { await api("/api/wakker", { method: "POST", body: "{}" }); }
+$("wake").addEventListener("click", async () => {
+  try { await api("/api/wake", { method: "POST", body: "{}" }); }
   catch (error) { showError(error); }
 });
 
 document.querySelectorAll("[data-sim]").forEach((button) => {
   button.addEventListener("click", async () => {
-    try { await api("/api/simuleer", { method: "POST", body: JSON.stringify({ kind: button.dataset.sim }) }); }
+    try { await api("/api/simulate", { method: "POST", body: JSON.stringify({ kind: button.dataset.sim }) }); }
     catch (error) { showError(error); }
   });
 });

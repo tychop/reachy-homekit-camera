@@ -50,7 +50,7 @@ def test_log_rotates_under_the_cap_and_keeps_the_newest(tmp_path):
 
 
 def test_command_is_logged_and_patrol_behaviour_is_unchanged(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     from reachy_homekit_camera.config import from_dict
     from reachy_homekit_camera.robot import MockRobot
     from reachy_homekit_camera.runtime import Runtime
@@ -124,7 +124,7 @@ def test_motion_log_endpoint(tmp_path, monkeypatch):
     from reachy_homekit_camera.web import mount_fastapi
     import threading
 
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     for index in range(3):
         runtime.motion.write({"kind": "pose", "i": index})

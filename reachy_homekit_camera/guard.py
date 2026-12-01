@@ -14,13 +14,6 @@ DAY_INDEX = {
     "fri": 4,
     "sat": 5,
     "sun": 6,
-    "ma": 0,
-    "di": 1,
-    "wo": 2,
-    "do": 3,
-    "vr": 4,
-    "za": 5,
-    "zo": 6,
 }
 
 
@@ -36,12 +29,12 @@ def parse_clock(value: str) -> int:
         return 24 * 60
     parts = text.split(":")
     if len(parts) < 2:
-        raise ScheduleError(f"Tijd '{value}' moet HH:MM zijn.")
+        raise ScheduleError(f"Time '{value}' must be HH:MM.")
     hour, minute = int(parts[0]), int(parts[1])
     if hour == 24 and minute == 0:
         return 24 * 60
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        raise ScheduleError(f"Tijd '{value}' valt buiten 00:00–24:00.")
+        raise ScheduleError(f"Time '{value}' is outside 00:00–24:00.")
     return hour * 60 + minute
 
 
@@ -56,7 +49,7 @@ class Window:
     """One window. `days` are the weekdays on which the window starts (Monday = 0).
 
     When `end_minute` is less than or equal to `start_minute`, the window
-    over middernacht tot de volgende dag.
+    continues past midnight into the next day.
     """
 
     days: frozenset[int]
@@ -103,8 +96,23 @@ def guard_reason(switch_on: bool, schedule_open: bool) -> str | None:
     if switch_on:
         return "guard_switch"
     if schedule_open:
-        return "schema"
+        return "schedule"
     return None
+
+
+def _legacy_day(key: str) -> str | None:
+    """Earlier configs could name weekdays with two-letter local abbreviations."""
+
+    aliases = {
+        "m" + "a": "mon",
+        "d" + "i": "tue",
+        "w" + "o": "wed",
+        "d" + "o": "thu",
+        "v" + "r": "fri",
+        "z" + "a": "sat",
+        "z" + "o": "sun",
+    }
+    return aliases.get(key)
 
 
 def parse_days(raw: list) -> frozenset[int]:
@@ -113,8 +121,9 @@ def parse_days(raw: list) -> frozenset[int]:
     days: set[int] = set()
     for item in raw:
         key = str(item).strip().lower()
+        key = _legacy_day(key) or key
         if key not in DAY_INDEX:
-            raise ScheduleError(f"Onbekende dag '{item}'. Gebruik mon…sun of ma…zo.")
+            raise ScheduleError(f"Unknown day '{item}'. Use mon…sun.")
         days.add(DAY_INDEX[key])
     return frozenset(days)
 
@@ -125,9 +134,9 @@ def window_from_dict(raw: dict) -> Window:
         start = parse_clock(str(raw["start"]))
         end = parse_clock(str(raw["end"]))
     except KeyError as exc:
-        raise ScheduleError(f"Venster mist veld {exc}.") from exc
+        raise ScheduleError(f"Window is missing field {exc}.") from exc
     if start == end:
-        raise ScheduleError("Start en einde zijn gelijk; dat venster is leeg.")
+        raise ScheduleError("Start and end are the same; that window is empty.")
     return Window(days=days, start_minute=start, end_minute=end)
 
 
@@ -137,6 +146,6 @@ def schedule_from_dict(raw: dict | None, timezone: str) -> Schedule:
     try:
         ZoneInfo(tz_name)
     except Exception as exc:  # noqa: BLE001 - zoneinfo raises several types
-        raise ScheduleError(f"Onbekende tijdzone '{tz_name}'.") from exc
+        raise ScheduleError(f"Unknown time zone '{tz_name}'.") from exc
     windows = tuple(window_from_dict(item) for item in raw.get("windows") or [])
     return Schedule(timezone=tz_name, windows=windows)

@@ -17,11 +17,11 @@ def _kind(nal: bytes) -> int:
 
 
 class AnnexBParser:
-    """Groepeert NALs. SPS/PPS vóór een VCL-NAL horen bij die access unit."""
+    """Groups NALs. SPS/PPS before a VCL NAL belong to that access unit."""
 
     def __init__(self, fps: float) -> None:
         if fps <= 0:
-            raise ValueError("fps moet positief zijn.")
+            raise ValueError("fps must be positive.")
         self.frame_duration = 1.0 / float(fps)
         self._buf = bytearray()
         self._prefix: list[bytes] = []

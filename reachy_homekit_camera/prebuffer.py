@@ -20,7 +20,7 @@ class AccessUnit:
 class Prebuffer:
     def __init__(self, seconds: float) -> None:
         if seconds < 0:
-            raise ValueError("seconds moet ≥ 0 zijn.")
+            raise ValueError("seconds must be >= 0.")
         self.seconds = float(seconds)
         self._items: deque[AccessUnit] = deque()
 

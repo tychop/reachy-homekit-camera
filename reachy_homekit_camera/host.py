@@ -7,9 +7,11 @@ import socket
 import urllib.error
 import urllib.request
 
+from reachy_homekit_camera.legacy import previous_env
+
 DEFAULT_HOST = "reachy-mini.local"
 DOCUMENTED_FALLBACKS = ("reachy-mini.home", "reachy-mini.local")
-OVERRIDE_ENV = "REACHY_WACHT_HOST"
+OVERRIDE_ENV = "REACHY_GUARD_HOST"
 
 
 def candidate_hosts(
@@ -18,14 +20,14 @@ def candidate_hosts(
     prefer_localhost: bool = True,
     override: str | None = None,
 ) -> list[str]:
-    """Volgorde waarin we een daemon zoeken.
+    """Order in which we look for a daemon.
 
-    Een expliciete override (vlag of omgeving) slaat de lijst over. Anders
+    An explicit override (flag or environment) skips the list. Otherwise
     127.0.0.1 comes first, so an app on the robot does not depend on an
-    afhankelijk is, daarna `reachy-mini.local`, daarna de fallbacks.
+    mDNS hairpin, then `reachy-mini.local`, then the fallbacks.
     """
 
-    forced = (override or "").strip() or os.environ.get(OVERRIDE_ENV, "").strip()
+    forced = (override or "").strip() or os.environ.get(OVERRIDE_ENV, "").strip() or os.environ.get(previous_env("HOST"), "").strip()
     if forced:
         return [forced]
     ordered: list[str] = []
@@ -54,7 +56,7 @@ def resolve_host(
     probe=probe_daemon,
     port: int = 8000,
 ) -> str:
-    """Eerste kandidaat waarvan `probe` waar is, anders de eerste kandidaat."""
+    """The first candidate for which `probe` is true, otherwise the first candidate."""
 
     if not candidates:
         return DEFAULT_HOST
@@ -74,7 +76,7 @@ def _accepts_timeout(probe) -> bool:
 
 
 def connection_mode_for(host: str) -> str:
-    """SDK-`connection_mode` die bij een gekozen host hoort."""
+    """SDK `connection_mode` for a chosen host."""
 
     if host in {"127.0.0.1", "localhost"}:
         return "localhost_only"

@@ -3,7 +3,7 @@
 `look_at_image` / `look_at_world` stack a new pose on the current one.
 In the 0.1.5 log the measured yaw walked to −170°…95° while the patrol
 points are ±25°. With detection off the patrol stayed inside −24°…22°,
-−24°…22°, dus de euler-uitlezing klopt. De overshoot was echte opbouw.
+so the Euler reader is right. The overshoot was real accumulation.
 """
 
 from __future__ import annotations
@@ -64,11 +64,11 @@ class SoundTurnGate:
         self.samples.clear()
 
     def consider(self, mono: float, speech: bool, doa_rad: float | None, moving: bool) -> float | None:
-        """Offset in graden, of None.
+        """Offset in degrees, or None.
 
         The daemon does not report a sound level, only `speech_detected`. A tick
         counts only while that flag is on. Short ticks fall out of the window.
-        een gat groter dan `SOUND_GAP_S` breekt de reeks.
+        A gap longer than `SOUND_GAP_S` breaks the run.
         """
 
         if moving:

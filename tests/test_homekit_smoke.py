@@ -13,7 +13,7 @@ import threading
 
 
 def test_camera_exposes_hksv_motion_and_the_guard_switch(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     driver, camera, switch = make_driver(runtime)
     try:

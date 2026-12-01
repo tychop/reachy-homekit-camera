@@ -1,4 +1,4 @@
-"""Opdrachtregel: de app draaien, of een gezicht inschrijven vanuit een foto."""
+"""Command line: run the app, or enroll a face from a photo."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     parser = argparse.ArgumentParser(description="Reachy Guard, a HomeKit camera on a Reachy Mini.")
     parser.add_argument("--mock", action="store_true", help="Mock robot and mock camera, no hardware.")
-    parser.add_argument("--config", help="Pad naar config.yaml")
+    parser.add_argument("--config", help="Path to config.yaml")
     parser.add_argument("--host", help="Skip the search list and use only this host.")
     args = parser.parse_args(argv)
     config = load_config(args.config)
@@ -51,4 +51,4 @@ def _enroll(argv: list[str]) -> None:
     person = Gallery(config.data_dir() / "faces.json", config.faces.threshold, config.faces.max_samples).enroll(
         args.name, embedding
     )
-    print(f"Ingeschreven: {person.name} ({person.id}), {len(person.embeddings)} voorbeeld(en).")
+        print(f"Enrolled: {person.name} ({person.id}), {len(person.embeddings)} sample(s).")

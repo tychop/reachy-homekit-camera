@@ -1,17 +1,16 @@
 """Map the microphone-array direction of arrival to a head yaw.
 
-De Reachy-documentatie legt de Direction of Arrival zo vast: 0 radialen is
-links, π/2 is voor/achter, π is rechts. Het wereldframe van `look_at_world`
-heeft +x naar voren en +y naar links, dus een positieve yaw (rechtshandig
-omhoog) kijkt naar links.
+The Reachy docs define it as: 0 radians is left, π/2 is front or back,
+π is right. The `look_at_world` frame has +x forward and +y left, so a
+positive yaw (right-handed, up) looks left.
 
-Daaruit volgt:
+That gives:
 
     yaw = -(doa - π/2)
 
 Front (π/2) is yaw 0. Left (0) is +90°. Right (π) is −90°.
 The Mini head cannot always take that angle alone; the remainder goes to
-de body-yaw. De limieten zijn een voorzichtige softwarecap voor dit
+body yaw. The limits are a cautious software cap for this fallback path,
 not a quote from a mechanical table.
 """
 
@@ -38,7 +37,7 @@ def doa_to_yaw(
     body_limit_deg: float = 160.0,
 ) -> YawTarget:
     if not math.isfinite(angle_rad):
-        raise ValueError("DoA-hoek moet eindig zijn.")
+        raise ValueError("The direction-of-arrival angle must be finite.")
     if head_limit_deg < 0 or body_limit_deg < 0:
         raise ValueError("Yaw limits must be >= 0.")
     desired = _wrap_deg(-math.degrees(angle_rad - math.pi / 2.0))
@@ -53,13 +52,13 @@ def offset_to_yaw_pitch(
     yaw_gain_deg: float = 35.0,
     pitch_gain_deg: float = 20.0,
 ) -> tuple[float, float]:
-    """Beeldverschuiving naar yaw/pitch.
+    """Image offset to yaw and pitch.
 
-    `cx` loopt van −1 (links in beeld) tot +1 (rechts). Rechts in beeld is
+    `cx` runs from −1 (left in the image) to +1 (right). Right in the image
     is negative yaw, the same convention as `doa_to_yaw`. `cy` runs from −1
     (top) to +1 (bottom); down in the image becomes negative pitch. The
     pitch sign is an assumption for the fallback path. On the robot, image
-    beeldvolgen bij voorkeur via `look_at_image`.
+    tracking prefers `look_at_image`.
     """
 
     yaw = -float(cx) * float(yaw_gain_deg)
@@ -68,13 +67,13 @@ def offset_to_yaw_pitch(
 
 
 def norm_to_pixel(cx: float, cy: float, width: int, height: int) -> tuple[int, int]:
-    """Zet een genormaliseerd beeldpunt om naar een pixel die `look_at_image` accepteert.
+    """Turn a normalized image point into a pixel `look_at_image` accepts.
 
-    Die SDK-methode eist `0 < u < breedte` en `0 < v < hoogte`.
+    That SDK method requires `0 < u < width` and `0 < v < height`.
     """
 
     if width < 2 or height < 2:
-        raise ValueError("Beeld is te klein.")
+        raise ValueError("The image is too small.")
     u = int(round((float(cx) + 1.0) / 2.0 * (width - 1)))
     v = int(round((float(cy) + 1.0) / 2.0 * (height - 1)))
     u = min(max(u, 1), width - 1)

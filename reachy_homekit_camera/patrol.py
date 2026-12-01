@@ -1,4 +1,4 @@
-"""Periodieke kijkrondes. Elke pose is yaw/pitch in graden, zoals `create_head_pose`."""
+"""Periodic look-arounds. Each pose is yaw and pitch in degrees, like `create_head_pose`."""
 
 from __future__ import annotations
 

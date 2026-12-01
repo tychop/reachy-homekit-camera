@@ -4,15 +4,14 @@ from __future__ import annotations
 
 
 class MotionMask:
-    """Houdt een monotonic deadline bij. `now < deadline` betekent onderdrukt.
+    """Keeps a monotonic deadline. `now < deadline` means suppressed.
 
-    The comparison is strict: at the exact end time an event is
-    weer toegestaan.
+    The comparison is strict: at the exact end time an event is allowed again.
     """
 
     def __init__(self, tail_s: float) -> None:
         if tail_s < 0:
-            raise ValueError("tail_s moet ≥ 0 zijn.")
+            raise ValueError("tail_s must be >= 0.")
         self.tail_s = float(tail_s)
         self.blocked_until = 0.0
 

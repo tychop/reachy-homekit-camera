@@ -37,7 +37,7 @@ def test_detection_off_skips_turns_sounds_and_motion_but_patrols():
 def test_detection_does_not_play_a_sound(tmp_path, monkeypatch):
     import threading
 
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     from reachy_homekit_camera.config import from_dict
     from reachy_homekit_camera.controller import Decision
     from reachy_homekit_camera.robot import MockRobot
@@ -86,14 +86,14 @@ def test_measure_includes_score_centroid_bbox_and_region():
     assert view.cx is not None and view.cx < -0.33
     assert view.bbox is not None
     assert view.bbox[2] > 0 and view.bbox[3] > 0
-    assert view.region == "links-boven"
+    assert view.region == "left-top"
     assert view.uniform is False
 
 
 def test_detection_saves_a_thumbnail(tmp_path, monkeypatch):
     import threading
 
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     from reachy_homekit_camera.config import from_dict
     from reachy_homekit_camera.robot import MockRobot
     from reachy_homekit_camera.runtime import Runtime

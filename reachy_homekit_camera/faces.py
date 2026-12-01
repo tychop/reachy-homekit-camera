@@ -75,7 +75,7 @@ class Gallery:
     def enroll(self, name: str, embedding: list[float]) -> Person:
         clean = name.strip()
         if not clean:
-            raise ValueError("Een naam is verplicht.")
+            raise ValueError("A name is required.")
         if not embedding:
             raise ValueError("Lege embedding.")
         existing = next((person for person in self.people if person.name.lower() == clean.lower()), None)

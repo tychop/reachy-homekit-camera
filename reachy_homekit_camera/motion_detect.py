@@ -26,13 +26,13 @@ class MotionView:
 
 
 def region_name(cx: float, cy: float) -> str:
-    horizontal = "links" if cx < -0.33 else "rechts" if cx > 0.33 else "midden"
-    vertical = "boven" if cy < -0.33 else "onder" if cy > 0.33 else "midden"
+    horizontal = "left" if cx < -0.33 else "right" if cx > 0.33 else "center"
+    vertical = "top" if cy < -0.33 else "bottom" if cy > 0.33 else "middle"
     return f"{horizontal}-{vertical}"
 
 
 def compare(previous: np.ndarray | None, current: np.ndarray) -> tuple[float, float | None, float | None]:
-    """Score 0–255, plus zwaartepunt cx/cy in −1..1 (+cx rechts, +cy omlaag)."""
+    """Score 0–255, plus centroid cx/cy in −1..1 (+cx right, +cy down)."""
 
     view = measure(previous, current)
     return view.score, view.cx, view.cy

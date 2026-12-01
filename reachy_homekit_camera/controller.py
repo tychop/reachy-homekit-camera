@@ -118,9 +118,9 @@ def _detector_why(decision: Decision) -> str:
     if head is None:
         return "no turn: below threshold, inside the dead zone, or patrol is waiting"
     if head.kind == "sound":
-        return "spraak buiten dode zone"
+        return "speech outside the dead zone"
     if head.kind == "pixel":
-        return "beeldzwaartepunt buiten dode zone"
+        return "image centroid outside the dead zone"
     if head.kind == "pose":
         return "patrol waypoint"
     return head.kind
@@ -142,7 +142,7 @@ class GuardController:
         self.switch_on = bool(on)
 
     def prime(self, robot_awake: bool | None) -> None:
-        """Zet de vorige toestand op 'robot is wakker'.
+        """Remember whether the robot was already awake.
 
         The first tick is the difference from the desired guard state:
         awake but not guarding can sleep; asleep and guarding should wake;

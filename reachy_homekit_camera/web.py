@@ -34,10 +34,10 @@ def handle(runtime_holder: dict, method: str, path: str, body: bytes, query: dic
         try:
             count = int((query or {}).get("n", 500))
         except (TypeError, ValueError) as exc:
-            raise ApiError("n moet een geheel getal zijn.") from exc
+            raise ApiError("n must be an integer.") from exc
         return 200, {"entries": runtime.motion.tail(count)}, "application/json"
     if runtime is None:
-        raise ApiError("De app start nog.", 503)
+        raise ApiError("The app is still starting.", 503)
     if path == "/api/snapshot.jpg" and method == "GET":
         return 200, runtime.snapshot_jpeg(), "image/jpeg"
     if path == "/api/homekit/qr.png" and method == "GET":
@@ -54,7 +54,7 @@ def handle(runtime_holder: dict, method: str, path: str, body: bytes, query: dic
         payload = _json(body)
         runtime.set_detection(bool(payload.get("on", True)))
         return 200, {"on": runtime.detection_on}, "application/json"
-    if path == "/api/schema" and method == "POST":
+    if path == "/api/schedule" and method == "POST":
         payload = _json(body)
         try:
             replace_schedule(runtime.config, list(payload.get("windows") or []), payload.get("timezone"))
@@ -84,30 +84,30 @@ def handle(runtime_holder: dict, method: str, path: str, body: bytes, query: dic
     if path.startswith("/api/faces/") and method == "DELETE":
         person_id = path.rsplit("/", 1)[-1]
         if not runtime.gallery.delete(person_id):
-            raise ApiError("Onbekend gezicht.", 404)
+            raise ApiError("Unknown face.", 404)
         return 200, {"ok": True}, "application/json"
-    if path == "/api/wakker" and method == "POST":
+    if path == "/api/wake" and method == "POST":
         runtime.wake_for_enroll()
         return 200, {"ok": True}, "application/json"
-    if path == "/api/simuleer" and method == "POST":
+    if path == "/api/simulate" and method == "POST":
         if not runtime.mock:
-            raise ApiError("Simulatie bestaat alleen in mock-modus.")
+            raise ApiError("Simulation exists only in mock mode.")
         payload = _json(body)
         kind = str(payload.get("kind") or "")
         robot = runtime.robot
         if kind == "motion":
             robot.poke_motion()
-        elif kind == "links":
+        elif kind == "left":
             robot.poke_speech(0.4)
-        elif kind == "rechts":
+        elif kind == "right":
             robot.poke_speech(2.6)
-        elif kind == "onbekend":
+        elif kind == "unknown":
             robot.face = "unknown"
             robot.poke_motion()
-        elif kind == "bekend":
+        elif kind == "known":
             robot.face = "known"
         else:
-            raise ApiError("Onbekende simulatie.")
+            raise ApiError("Unknown simulation.")
         return 200, {"ok": True}, "application/json"
     raise ApiError("Not found.", 404)
 
@@ -118,7 +118,7 @@ def _json(body: bytes) -> dict:
     try:
         data = json.loads(body.decode("utf-8"))
     except json.JSONDecodeError as exc:
-        raise ApiError("Ongeldige JSON.") from exc
+        raise ApiError("Invalid JSON.") from exc
     if not isinstance(data, dict):
         raise ApiError("Expected a JSON object.")
     return data
@@ -160,12 +160,12 @@ def mount_fastapi(app, holder: dict) -> None:
 
         return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
-    # Specifieke route vóór de vangnet-route, anders eet {rest:path} hem op.
+    # The specific route goes before the catch-all, or {rest:path} swallows it.
     app.add_api_route("/api/stream.mjpg", stream, methods=["GET"])
 
     # `from __future__ import annotations` stores this as the string "Request".
     # FastAPI looks that name up in the module globals, does not find it (the
-    # staat hier lokaal) en eist dan ?request= op élke call: HTTP 422.
+    # import is local here), and then requires ?request= on every call: HTTP 422.
     api.__annotations__["request"] = Request
     app.add_api_route("/api/{rest:path}", api, methods=["GET", "POST", "DELETE"])
 

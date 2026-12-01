@@ -11,8 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 def scale_bgr(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
     """Center-crop to the target aspect and shrink with nearest neighbour.
 
-    Cheap on a Pi: no extra library, one software path, no second
-    hardware-encoder.
+    Cheap on a Pi: no extra library, one software path, no second hardware encoder.
     """
 
     if frame.ndim != 3:
@@ -53,8 +52,8 @@ def sleep_jpeg(width: int = 640, height: int = 480) -> bytes:
     except TypeError:
         font = ImageFont.load_default()
         small = font
-    draw.text((width // 2, height // 2 - 20), "SLAAPT", fill=(236, 224, 200), font=font, anchor="mm")
-    draw.text((width // 2, height // 2 + 48), "Reachy slaapt", fill=(180, 170, 150), font=small, anchor="mm")
+    draw.text((width // 2, height // 2 - 20), "ASLEEP", fill=(236, 224, 200), font=font, anchor="mm")
+    draw.text((width // 2, height // 2 + 48), "Reachy is asleep", fill=(180, 170, 150), font=small, anchor="mm")
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=80)
     return buffer.getvalue()

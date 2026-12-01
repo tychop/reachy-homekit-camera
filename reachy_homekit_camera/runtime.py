@@ -71,7 +71,7 @@ class Runtime:
         self.last_event: dict | None = None
         self.decision_view: dict = {}
         self.switch_state = SwitchState(config.data_dir() / "switch.json")
-        self.switch_on = self.switch_state.load()
+        self.switch_on = self.switch_state.load_guard()
         self.controller.set_switch(self.switch_on)
         self.detection_on = self.switch_state.load_detection()
         self.controller.detection_enabled = self.detection_on
@@ -97,7 +97,7 @@ class Runtime:
     def set_switch(self, on: bool) -> None:
         self.switch_on = bool(on)
         self.controller.set_switch(self.switch_on)
-        self.switch_state.save(self.switch_on)
+        self.switch_state.save_guard(self.switch_on)
 
     def set_detection(self, on: bool) -> None:
         self.detection_on = bool(on)
@@ -124,7 +124,7 @@ class Runtime:
     def start_background(self) -> None:
         """Wake at startup, even when Guard is off.
 
-        `prime(True)` voorkomt dat de eerste tik meteen weer een slaap-commando
+        `prime(True)` stops the first tick from immediately sending sleep.
         The mask covers the wake move when guarding is already on.
         """
 
@@ -139,11 +139,11 @@ class Runtime:
         self._thread.start()
 
     def stay_awake(self, mono: float, busy: bool) -> bool:
-        """True zolang de camera aan moet.
+        """True while the camera should stay on.
 
         `idle_sleep_s` 0 (the default) means stay awake for the whole app run.
         A positive value is how many seconds without guarding (and without an
-        inschrijf-venster) waarna de robot alsnog mag slapen.
+        enrollment window) before the robot may sleep.
         """
 
         limit = float(self.config.guard.idle_sleep_s)
@@ -164,12 +164,12 @@ class Runtime:
             root = self.homekit_root
             pin = driver.state.pincode
             self.homekit_error = ""
-            log.info("HomeKit-code %s", pin.decode() if isinstance(pin, bytes) else pin)
+            log.info("HomeKit code %s", pin.decode() if isinstance(pin, bytes) else pin)
             if root is not None:
                 try:
-                    log.info("Setup-URI %s", setup_uri(root))
+                    log.info("Setup URI %s", setup_uri(root))
                 except Exception:  # noqa: BLE001
-                    log.exception("Setup-URI mislukt, HomeKit start toch")
+                    log.exception("Setup URI failed; HomeKit still starts")
             driver.start()
         except Exception as exc:  # noqa: BLE001
             self.homekit_error = str(exc)
@@ -246,7 +246,7 @@ class Runtime:
             try:
                 self._tick(started)
             except Exception:  # noqa: BLE001
-                log.exception("Tick faalde")
+                log.exception("Tick failed")
             remaining = period - (time.monotonic() - started)
             if remaining > 0:
                 self.stop.wait(remaining)
@@ -400,13 +400,11 @@ class Runtime:
         why = record.get("notify_why")
         summary = None
         if record.get("notify") is False and why in {
-            "guard off",
-            "outside the schedule",
             "guard off and outside the schedule",
-            "detectie uit",
+            "detection off",
             "sound only",
         }:
-            summary = f"melding onderdrukt: {why}"
+            summary = f"notification suppressed: {why}"
         if summary:
             self.motion.note(record, summary)
         else:
@@ -450,7 +448,7 @@ class Runtime:
                 "pixel_v": head.v,
             },
             (
-                f"commando {source} yaw={yaw:.1f} pitch={pitch:.1f} "
+                f"command {source} yaw={yaw:.1f} pitch={pitch:.1f} "
                 f"body={body} duur={head.duration_s:.2f}s minjerk"
             ),
         )
@@ -460,8 +458,8 @@ class Runtime:
         def run() -> None:
             self.robot.goto_pose(yaw, pitch, body, duration if not wiggle else TURN_S)
             if wiggle:
-                # De vorige goto_target moet echt klaar zijn. Meteen de volgende
-                # starten laat de daemon twee taken door elkaar halen.
+                # The previous goto_target has to be finished. Starting the next
+                # one immediately makes the daemon overlap two tasks.
                 time.sleep(0.05)
                 self.robot.wiggle_antennas()
 
@@ -488,7 +486,7 @@ class Runtime:
                 embedding = self.face_encoder.embed(frame)
                 hit = self.gallery.match(embedding)
             except Exception:  # noqa: BLE001
-                log.exception("Gezichtsherkenning faalde")
+                log.exception("Face recognition failed")
         self.face = hit
         kind = "sound" if decision.speech and not decision.visual else "motion"
         self.last_event = {

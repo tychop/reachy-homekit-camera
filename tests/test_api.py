@@ -1,6 +1,6 @@
 """Every UI route through the real FastAPI app, not the stdlib server.
 
-Regressie: `request: Request` werd door `from __future__ import annotations`
+Regression: `from __future__ import annotations` turned `request: Request`
 into a string. FastAPI saw no Request type and required ?request=, HTTP 422.
 """
 
@@ -40,7 +40,7 @@ class _Root:
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     config = from_dict({})
     config.config_path = tmp_path / "config.yaml"
     robot = MockRobot(width=config.camera.width, height=config.camera.height)
@@ -88,25 +88,25 @@ def test_every_ui_route_is_not_a_422(client):
     assert http.get("/api/status").json()["detection"] is False
     http.post("/api/detection", json={"on": True})
 
-    schema = http.post(
-        "/api/schema",
+    schedule = http.post(
+        "/api/schedule",
         json={"timezone": "Europe/Amsterdam", "windows": [{"days": ["mon"], "start": "09:00", "end": "17:00"}]},
     )
-    assert schema.status_code == 200
+    assert schedule.status_code == 200
 
     sensitivity = http.post("/api/sensitivity", json={"value": 0.4})
-    assert gevoelig.status_code == 200
-    assert gevoelig.json()["value"] == 0.4
+    assert sensitivity.status_code == 200
+    assert sensitivity.json()["value"] == 0.4
 
     face = http.post("/api/faces", json={"name": "Tycho"})
-    assert gezicht.status_code == 200, gezicht.text
-    person_id = gezicht.json()["id"]
+    assert face.status_code == 200, face.text
+    person_id = face.json()["id"]
 
     removed = http.delete(f"/api/faces/{person_id}")
-    assert verwijder.status_code == 200
+    assert removed.status_code == 200
 
-    wakker = http.post("/api/wakker")
-    assert wakker.status_code == 200
+    wake = http.post("/api/wake")
+    assert wake.status_code == 200
 
     sim = http.post("/api/simulate", json={"kind": "motion"})
     assert sim.status_code == 200

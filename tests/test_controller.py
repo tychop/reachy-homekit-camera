@@ -76,7 +76,7 @@ def test_switch_off_keeps_guarding_while_the_schedule_is_open():
     guard.set_switch(False)
     decision = guard.tick(NOW, 2.0, motion_score=100, cx=1, cy=0)
     assert decision.guarding and not decision.sleep
-    assert decision.guard_reason == "schema"
+    assert decision.guard_reason == "schedule"
     assert decision.notify_why != "guard off"
 
 

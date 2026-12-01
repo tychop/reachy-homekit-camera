@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="nl">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,20 +12,20 @@
       <p class="kicker">Reachy Mini Wireless</p>
       <h1>Reachy Guard</h1>
     </div>
-    <p id="pill" class="pill">verbinden…</p>
+    <p id="pill" class="pill">connecting…</p>
   </header>
 
   <main>
     <section class="stage">
       <img id="view" alt="Reachy Mini camera" src="/api/snapshot.jpg" />
-      <p id="caption" class="caption">Beeld verschijnt zodra de robot wakker is.</p>
+      <p id="caption" class="caption">The picture appears once the robot is awake.</p>
     </section>
 
     <section class="panel">
       <div class="row">
         <div>
           <h2>Guard</h2>
-          <p class="hint">On when nobody is home. A Home automation flips this switch at departure and arrival. A schedule below also guards when this switch is off.</p>
+          <p class="hint">On when nobody is home. A Home automation should set this switch when the last person leaves and clear it when someone arrives. A schedule below also guards while this switch is off.</p>
         </div>
         <button id="guard" class="switch" type="button" aria-pressed="false">Off</button>
       </div>
@@ -40,39 +40,39 @@
       <dl class="facts" id="facts"></dl>
 
       <label class="slider">Sensitivity
-        <input id="gevoelig" type="range" min="0" max="100" value="55" />
-        <span id="gevoelig-label">55%</span>
+        <input id="sensitivity" type="range" min="0" max="100" value="55" />
+        <span id="sensitivity-label">55%</span>
       </label>
 
-      <h2>Schema</h2>
+      <h2>Schedule</h2>
       <p class="hint">Time zone <span id="tz">Europe/Amsterdam</span>. An end time before the start time runs past midnight. With no window, only the Guard switch counts.</p>
-      <div id="vensters"></div>
+      <div id="windows"></div>
       <div class="buttons">
-        <button type="button" id="venster-toevoegen">Venster toevoegen</button>
-        <button type="button" id="schema-opslaan" class="primary">Schema opslaan</button>
+        <button type="button" id="window-add">Add window</button>
+        <button type="button" id="schedule-save" class="primary">Save schedule</button>
       </div>
 
       <h2>Faces</h2>
       <p class="hint">Stored on the robot. Without OpenCV, enrollment uses the center of the picture.</p>
-      <form id="inschrijven" class="inline">
-        <input id="naam" name="naam" placeholder="Naam, bijvoorbeeld Tycho" autocomplete="name" />
-        <button class="primary" type="submit">Inschrijven van beeld</button>
+      <form id="enroll" class="inline">
+        <input id="person-name" name="name" placeholder="Name, for example Tycho" autocomplete="name" />
+        <button class="primary" type="submit">Enroll from the picture</button>
       </form>
-      <button type="button" id="wakker">Robot wakker maken om in te schrijven</button>
-      <ul id="mensen"></ul>
-      <p id="fout" class="error" hidden></p>
+      <button type="button" id="wake">Wake the robot to enroll</button>
+      <ul id="people"></ul>
+      <p id="error" class="error" hidden></p>
 
       <h2>Apple Home</h2>
       <div id="homekit"></div>
 
       <div id="mock" hidden>
-        <h2>Simulatie</h2>
+        <h2>Simulation</h2>
         <div class="buttons">
           <button type="button" data-sim="motion">Motion</button>
-          <button type="button" data-sim="links">Stem links</button>
-          <button type="button" data-sim="rechts">Stem rechts</button>
-          <button type="button" data-sim="onbekend">Onbekend gezicht</button>
-          <button type="button" data-sim="bekend">Bekend patroon</button>
+          <button type="button" data-sim="left">Voice left</button>
+          <button type="button" data-sim="right">Voice right</button>
+          <button type="button" data-sim="unknown">Unknown face</button>
+          <button type="button" data-sim="known">Known pattern</button>
         </div>
       </div>
     </section>

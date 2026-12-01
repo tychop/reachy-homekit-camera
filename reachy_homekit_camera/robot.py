@@ -4,11 +4,12 @@ If the installed SDK does not have one, the call path catches that and falls
 back. `enable_motors` before `wake_up` (Pollen troubleshooting: wake_up plays
 the sound but does not enable torque), `look_at_world` / `look_at_image` /
 `goto_target` / `create_head_pose` / `goto_sleep` / `media.get_frame` /
-`media.get_DoA` / `media.play_sound` zijn gedocumenteerd. REST:
-`POST /api/motors/set_mode/enabled` en `GET /api/motors/status`. Ook
-`GET /api/state/doa` comes from the official DoA example (`angle`,
-`speech_detected`). `GET /api/daemon/status` → `backend_status.motor_control_mode`
-komt uit de Home Assistant-integratiedocs (awake = enabled of gravity_compensation).
+`media.get_DoA` / `media.play_sound` are documented. REST:
+`POST /api/motors/set_mode/enabled` and `GET /api/motors/status`. Also
+`GET /api/state/doa` comes from the official direction-of-arrival example
+(`angle`, `speech_detected`). `GET /api/daemon/status` →
+`backend_status.motor_control_mode` comes from the Home Assistant integration
+docs (awake = enabled or gravity_compensation).
 """
 
 from __future__ import annotations
@@ -180,7 +181,7 @@ class MockRobot:
 
 
 class SdkRobot:
-    """Dunne schil om een al verbonden `ReachyMini` uit `ReachyMiniApp.run`."""
+    """Thin wrapper around an already connected `ReachyMini` from `ReachyMiniApp.run`."""
 
     def __init__(self, mini: Any, base_url: str) -> None:
         self.mini = mini
@@ -200,22 +201,22 @@ class SdkRobot:
             self._trace_failure("wake", exc)
             raise
         self._trace(
-            {"kind": "sound", "which": "wake_up.wav", "reason": "sdk wake_up speelt wake_up.wav"},
+            {"kind": "sound", "which": "wake_up.wav", "reason": "sdk wake_up plays wake_up.wav"},
             "sound wake_up.wav reason=sdk wake_up",
         )
         mode = read_motor_mode(self.base_url)
         if mode == "disabled":
             log.error(
-                "motor_control_mode is nog disabled na enable_motors + wake_up. "
+                "motor_control_mode is still disabled after enable_motors + wake_up. "
                 "The head stays in the sleep pose and the camera looks into the body."
             )
         else:
-            log.info("motor_control_mode na wake: %s", mode)
+            log.info("motor_control_mode after wake: %s", mode)
 
     def _enable_motors(self) -> None:
         url = f"{self.base_url}/api/motors/set_mode/enabled"
         if not post_json(url, {}):
-            log.warning("POST %s mislukte", url)
+            log.warning("POST %s failed", url)
         enable = getattr(self.mini, "enable_motors", None)
         if not callable(enable):
             log.warning("SDK has no enable_motors(); only the REST mode was set")
@@ -223,7 +224,7 @@ class SdkRobot:
         try:
             enable()
         except Exception:  # noqa: BLE001
-            log.exception("enable_motors() faalde")
+            log.exception("enable_motors() failed")
 
     def sleep(self) -> None:
         try:
@@ -232,7 +233,7 @@ class SdkRobot:
             self._trace_failure("sleep", exc)
             raise
         self._trace(
-            {"kind": "sound", "which": "go_sleep.wav", "reason": "sdk goto_sleep speelt go_sleep.wav"},
+            {"kind": "sound", "which": "go_sleep.wav", "reason": "sdk goto_sleep plays go_sleep.wav"},
             "sound go_sleep.wav reason=sdk goto_sleep",
         )
 
@@ -252,7 +253,7 @@ class SdkRobot:
             raise
 
     def look_at_sound(self, angle_rad: float, duration_s: float) -> None:
-        """Officieel DoA-voorbeeld: hoofdpunt [sin θ, cos θ, 0], daarna `look_at_world`."""
+        """Official direction-of-arrival example: head point [sin θ, cos θ, 0], then `look_at_world`."""
 
         try:
             point = [math.sin(angle_rad), math.cos(angle_rad), 0.0]
@@ -270,7 +271,7 @@ class SdkRobot:
             return
         except Exception as exc:  # noqa: BLE001
             self._trace_failure("sound-turn", exc)
-            log.exception("look_at_world faalde, val terug op yaw")
+            log.exception("look_at_world failed, falling back to yaw")
         from reachy_homekit_camera.doa import doa_to_yaw
 
         target = doa_to_yaw(angle_rad)
@@ -324,7 +325,7 @@ class SdkRobot:
             raise
 
     def sample_pose(self) -> dict | None:
-        """Gemeten houding. Eerste gewricht is de yaw vóór de stewart-motoren (SDK-commentaar)."""
+        """Measured pose. The first joint is the yaw before the Stewart motors (SDK comment)."""
 
         roll = pitch = yaw = None
         pose_error = None
@@ -356,7 +357,7 @@ class SdkRobot:
             "pitch_deg": pitch,
             "yaw_deg": yaw,
             "body_yaw_deg": body,
-            "body_yaw_source": "get_current_joint_positions()[0] rad, SDK-commentaar: yaw vóór stewart",
+            "body_yaw_source": "get_current_joint_positions()[0] rad, SDK comment: yaw before the Stewart platform",
             "head_joints_rad": joints,
             "antennas_rad": antennas,
             "error": pose_error,
@@ -369,7 +370,7 @@ class SdkRobot:
         try:
             tracer(record, summary)
         except Exception:  # noqa: BLE001
-            log.debug("motion trace faalde", exc_info=True)
+            log.debug("motion trace failed", exc_info=True)
 
     def _recovered_goto(self, source: str, exc: BaseException) -> None:
         """The daemon raises this when the clock is read just past duration. The pose is already there."""
@@ -394,7 +395,7 @@ class SdkRobot:
         try:
             return media.get_frame()
         except Exception:  # noqa: BLE001
-            log.debug("get_frame faalde", exc_info=True)
+            log.debug("get_frame failed", exc_info=True)
             return None
 
     def get_doa(self) -> tuple[float, bool] | None:
@@ -432,7 +433,7 @@ def _head_pose(yaw_deg: float, pitch_deg: float):
 
 
 def _move_duration(duration: float) -> float:
-    """Een duur buiten (0, …] laat de daemon `time value is out of range [0,1]` zien."""
+    """A duration outside (0, …] makes the daemon raise `time value is out of range [0,1]`."""
 
     if not math.isfinite(duration) or duration <= 0:
         return 0.5
@@ -449,7 +450,7 @@ def _goto_target(mini, pose, body_yaw, duration: float) -> None:
         mini.goto_target(method="minjerk", **kwargs)
         return
     except (TypeError, ValueError):
-        log.info("goto_target weigerde method='minjerk', probeer enum")
+        log.info("goto_target rejected method='minjerk', trying the enum")
     try:
         from reachy_mini.utils.interpolation import InterpolationTechnique
 

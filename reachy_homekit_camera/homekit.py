@@ -1,6 +1,6 @@
 """HomeKit camera through HAP-python >= 5.1.
 
-Die versie heeft klassieke HomeKit Secure Video: CameraRecordingManagement,
+That release has classic HomeKit Secure Video: CameraRecordingManagement,
 a linked motion sensor, and recording fragments over the HomeKit Data Stream.
 Live view stays the older RTP/SRTP session. It runs in-process on the Pi,
 without Node or a second media server.
@@ -160,7 +160,7 @@ def _stamp(accessory, model: str) -> None:
 def setup_uri(accessory) -> str:
     """X-HM URI without HAP-python's optional base36 import.
 
-    `Accessory.xhm_uri` verwijst naar `base36` die alleen met de QR-extra
+    `Accessory.xhm_uri` refers to `base36`, which is imported only with the
     QR extra. Without it the URI crashes and the camera would not start.
     The bit layout is the one HAP-python uses.
     """

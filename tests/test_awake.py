@@ -10,7 +10,7 @@ from reachy_homekit_camera.runtime import Runtime
 
 
 def _runtime(tmp_path, monkeypatch, idle_sleep_s: float) -> tuple[Runtime, MockRobot]:
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     config = from_dict({})
     config.guard.idle_sleep_s = idle_sleep_s
     config.config_path = tmp_path / "config.yaml"

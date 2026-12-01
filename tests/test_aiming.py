@@ -1,4 +1,4 @@
-"""Poorten en absolute kijkhoeken voor 0.1.6."""
+"""Gates and absolute look angles for 0.1.6."""
 
 import math
 import threading
@@ -141,7 +141,7 @@ def test_either_switch_or_schedule_raises_motion_and_neither_does_not():
     for step in range(3):
         decision = by_schedule.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
     assert decision is not None
-    assert decision.guard_reason == "schema"
+    assert decision.guard_reason == "schedule"
     assert decision.motion_rising
 
 
@@ -168,7 +168,7 @@ def test_late_goto_tick_does_not_abort_the_antenna_wiggle(monkeypatch):
 
 
 def test_detection_turn_is_absolute_and_wiggles_without_sound(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_WACHT_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
     from reachy_homekit_camera.config import from_dict
     from reachy_homekit_camera.robot import MockRobot
     from reachy_homekit_camera.runtime import Runtime

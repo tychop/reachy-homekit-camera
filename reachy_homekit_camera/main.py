@@ -31,7 +31,7 @@ except ImportError:  # the app also runs without a robot, via --mock
 
 
 class ReachyHomekitApp(ReachyMiniApp):
-    """Daemon-invoerpunt. `python -m reachy_homekit_camera.main` roept wrapped_run aan."""
+        """Daemon entry point. `python -m reachy_homekit_camera.main` calls wrapped_run."""
 
     def __init__(self, config: AppConfig | None = None, running_on_wireless: bool = False) -> None:
         from reachy_homekit_camera.config import load_config
@@ -61,7 +61,7 @@ class ReachyHomekitApp(ReachyMiniApp):
                 "python -m reachy_homekit_camera --mock"
             )
         self.resolved_host = _resolve(self.config, None)
-        log.info("Daemon-host %s (%s)", self.resolved_host, connection_mode_for(self.resolved_host))
+        log.info("Daemon host %s (%s)", self.resolved_host, connection_mode_for(self.resolved_host))
         server_thread = _start_settings_server(self)
         try:
             with ReachyMini(
@@ -88,7 +88,7 @@ def _resolve(config: AppConfig, override: str | None) -> str:
         override,
     )
     host = resolve_host(candidates, port=config.robot.port)
-    log.info("Robot-kandidaten %s → %s", candidates, host)
+    log.info("Robot candidates %s -> %s", candidates, host)
     return host
 
 
@@ -130,7 +130,7 @@ def launch(config: AppConfig, robot, stop: threading.Event, own_http: bool, hold
     server = None
     if own_http:
         server = serve_http(holder, config.web.host, config.web.port, stop)
-        log.info("Pagina op http://%s:%s", config.web.host, config.web.port)
+        log.info("Page at http://%s:%s", config.web.host, config.web.port)
     runtime.start_background()
     try:
         runtime.run_homekit()

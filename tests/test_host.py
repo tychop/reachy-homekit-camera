@@ -15,7 +15,7 @@ def test_default_order_is_localhost_then_mdns_then_documented_fallbacks():
 
 
 def test_override_skips_the_search_list(monkeypatch):
-    monkeypatch.delenv("REACHY_WACHT_HOST", raising=False)
+    monkeypatch.delenv("REACHY_GUARD_HOST", raising=False)
     assert candidate_hosts(override="reachy-mini.home") == ["reachy-mini.home"]
 
 
