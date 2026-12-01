@@ -65,6 +65,7 @@ def test_every_ui_route_is_not_a_422(client):
     assert body["ready"] is True
     assert body["homekit"]["pin"] == "321-45-678"
     assert body["detection"] is True
+    assert body["guard_reason"] is None
     assert body["homekit"]["uri"].startswith("X-HM://")
     assert "request" not in status.text
 

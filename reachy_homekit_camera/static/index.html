@@ -25,14 +25,14 @@
       <div class="row">
         <div>
           <h2>Guard</h2>
-          <p class="hint">On when nobody is home. A Home automation flips this switch at departure and arrival. The schedule below must also be open.</p>
+          <p class="hint">On when nobody is home. A Home automation flips this switch at departure and arrival. A schedule below also guards when this switch is off.</p>
         </div>
         <button id="guard" class="switch" type="button" aria-pressed="false">Off</button>
       </div>
       <div class="row">
         <div>
           <h2>Detection</h2>
-          <p class="hint">Off: no turn toward motion or sound, no detection sound, no HomeKit recording. Patrol keeps running as long as Guard is on.</p>
+          <p class="hint">Off: no turn toward motion or sound, no HomeKit recording trigger. Patrol keeps running while guarding is on.</p>
         </div>
         <button id="detection" class="switch" type="button" aria-pressed="true">On</button>
       </div>
@@ -45,7 +45,7 @@
       </label>
 
       <h2>Schema</h2>
-      <p class="hint">Tijdzone <span id="tz">Europe/Amsterdam</span>. Eindtijd vóór starttijd loopt over middernacht. Leeg schema betekent de hele dag.</p>
+      <p class="hint">Time zone <span id="tz">Europe/Amsterdam</span>. An end time before the start time runs past midnight. With no window, only the Guard switch counts.</p>
       <div id="vensters"></div>
       <div class="buttons">
         <button type="button" id="venster-toevoegen">Venster toevoegen</button>

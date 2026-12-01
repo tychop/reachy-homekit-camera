@@ -14,7 +14,7 @@ from reachy_homekit_camera.aiming import (
     whole_frame,
 )
 from reachy_homekit_camera.doa import norm_to_pixel, offset_to_yaw_pitch
-from reachy_homekit_camera.guard import Schedule, is_guarding
+from reachy_homekit_camera.guard import Schedule, guard_reason, is_guarding
 from reachy_homekit_camera.motion_mask import MotionMask
 from reachy_homekit_camera.patrol import Patrol, Pose
 
@@ -45,6 +45,7 @@ class Decision:
     masked: bool
     head: HeadCommand | None
     notify_why: str = ""
+    guard_reason: str | None = None
 
 
 @dataclass
@@ -86,15 +87,11 @@ def _notify(
 ) -> tuple[bool, str]:
     """HomeKit motion only for a local blob, and only while guarding.
 
-    Guard is the switch (nobody home) and the schedule. Sound does not count.
+    Guarding is the switch (nobody home) or an open schedule. Sound does not count.
     """
 
     if not switch_on and not schedule_open:
         return False, "guard off and outside the schedule"
-    if not switch_on:
-        return False, "guard off"
-    if not schedule_open:
-        return False, "outside the schedule"
     if not guarding:
         return False, "not guarding"
     if not detection_enabled:
@@ -173,6 +170,7 @@ class GuardController:
         settings = self.settings
         schedule_open = settings.schedule.allows(now)
         guarding = is_guarding(self.switch_on, settings.schedule, now)
+        reason = guard_reason(self.switch_on, schedule_open)
         wake = guarding and not self.was_guarding
         sleep = self.was_guarding and not guarding
         self.was_guarding = guarding
@@ -249,6 +247,7 @@ class GuardController:
             masked=masked,
             head=head,
             notify_why=notify_why,
+            guard_reason=reason,
         )
         why = _detector_why(decision)
         if not self.detection_enabled and (above or speech_flag):

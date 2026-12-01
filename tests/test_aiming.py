@@ -110,35 +110,39 @@ def test_full_frame_motion_is_ignored_and_a_blob_returns_to_patrol():
     assert resumed.head.yaw_deg == 15
 
 
-def test_localized_motion_is_silent_outside_guarding():
-    schedule = Schedule("Europe/Amsterdam", (Window(frozenset({0}), 0, 60),))
-    settings = GuardSettings(schedule=schedule, poses=[], patrol_interval_s=30)
-    guard = GuardController(settings)
-    guard.prime(True)
-    guard.set_switch(True)
+def test_either_switch_or_schedule_raises_motion_and_neither_does_not():
+    closed = Schedule("Europe/Amsterdam", (Window(frozenset({0}), 0, 60),))
+    by_switch = GuardController(GuardSettings(schedule=closed, poses=[], patrol_interval_s=30))
+    by_switch.prime(True)
+    by_switch.set_switch(True)
+    by_switch.patrol.next_mono = 20
     decision = None
     for step in range(3):
-        decision = guard.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
+        decision = by_switch.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
+    assert decision is not None
+    assert decision.guarding and decision.guard_reason == "guard_switch"
+    assert decision.motion_rising
+    assert decision.notify_why == "local motion"
+
+    quiet = GuardController(GuardSettings(schedule=closed, poses=[], patrol_interval_s=30))
+    quiet.prime(True)
+    for step in range(3):
+        decision = quiet.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
     assert decision is not None
     assert not decision.guarding
+    assert decision.guard_reason is None
     assert not decision.motion_rising
-    assert not decision.motion_latched
-    assert decision.notify_why == "outside the schedule"
-    assert decision.head is None
+    assert decision.notify_why == "guard off and outside the schedule"
 
-    home = GuardController(
-        GuardSettings(
-            schedule=Schedule("Europe/Amsterdam", (Window(frozenset(range(7)), 0, 24 * 60),)),
-            poses=[],
-            patrol_interval_s=30,
-        )
-    )
-    home.prime(True)
+    wednesday = Schedule("Europe/Amsterdam", (Window(frozenset({2}), 9 * 60, 17 * 60),))
+    by_schedule = GuardController(GuardSettings(schedule=wednesday, poses=[], patrol_interval_s=30))
+    by_schedule.prime(True)
+    by_schedule.patrol.next_mono = 20
     for step in range(3):
-        decision = home.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
+        decision = by_schedule.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
     assert decision is not None
-    assert decision.notify_why == "guard off"
-    assert not decision.motion_rising
+    assert decision.guard_reason == "schema"
+    assert decision.motion_rising
 
 
 def test_late_goto_tick_does_not_abort_the_antenna_wiggle(monkeypatch):

@@ -44,10 +44,9 @@ guard:
 
 schedule:
   timezone: Europe/Amsterdam
-  windows:
-    - days: [mon, tue, wed, thu, fri, sat, sun]
-      start: "00:00"
-      end: "24:00"
+  # Empty: only the Guard switch guards. A window also guards while Guard is off.
+  edited: false
+  windows: []
 
 patrol:
   interval_s: 20

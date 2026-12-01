@@ -14,6 +14,7 @@ from reachy_homekit_camera.controller import GuardController, GuardSettings
 from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_available
 from reachy_homekit_camera.faces import FaceEncoder, FaceHit, Gallery
 from reachy_homekit_camera.frames import bgr_to_jpeg, scale_bgr, sleep_jpeg
+from reachy_homekit_camera.guard import is_guarding
 from reachy_homekit_camera.homekit import make_driver, setup_uri
 from reachy_homekit_camera.motion_detect import measure, prepare
 from reachy_homekit_camera.motionlog import MotionLog
@@ -214,6 +215,7 @@ class Runtime:
             "switch": self.switch_on,
             "detection": self.detection_on,
             "schedule_open": view.get("schedule_open", False),
+            "guard_reason": view.get("guard_reason"),
             "motion": view.get("motion", False),
             "suppressed": view.get("suppressed", False),
             "masked": view.get("masked", False),
@@ -254,7 +256,9 @@ class Runtime:
             self.robot.clear_speech_if_expired()
         now = datetime.now(ZoneInfo(self.config.schedule.timezone))
         enroll = mono < self._enroll_until
-        guarding_now = self.controller.switch_on and self.controller.settings.schedule.allows(now)
+        guarding_now = is_guarding(
+            self.controller.switch_on, self.controller.settings.schedule, now
+        )
         want_video = self.stay_awake(mono, guarding_now or enroll)
         frame = None
         score = None
@@ -345,6 +349,7 @@ class Runtime:
             self.decision_view = {
                 "guarding": decision.guarding,
                 "schedule_open": decision.schedule_open,
+                "guard_reason": decision.guard_reason,
                 "motion": decision.motion_latched,
                 "suppressed": decision.suppressed,
                 "masked": decision.masked,

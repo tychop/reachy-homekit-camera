@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from reachy_homekit_camera.guard import Schedule, Window, is_guarding, parse_clock, window_from_dict
+from reachy_homekit_camera.guard import Schedule, Window, guard_reason, is_guarding, parse_clock, window_from_dict
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 
@@ -16,21 +16,26 @@ def all_day() -> Schedule:
     return Schedule("Europe/Amsterdam", (Window(frozenset(range(7)), 0, 24 * 60),))
 
 
-def test_guarding_requires_switch_and_schedule():
+def test_guarding_is_switch_or_schedule():
     schedule = all_day()
     now = at(2026, 6, 3, 15, 0)
     assert is_guarding(True, schedule, now)
-    assert not is_guarding(False, schedule, now)
+    assert is_guarding(False, schedule, now)
+    assert guard_reason(True, True) == "guard_switch"
+    assert guard_reason(False, True) == "schema"
+    assert guard_reason(False, False) is None
 
 
-def test_switch_on_outside_schedule_is_not_guarding():
+def test_switch_on_guards_even_outside_the_schedule():
     window = Window(frozenset(range(5)), parse_clock("09:00"), parse_clock("17:00"))
     schedule = Schedule("Europe/Amsterdam", (window,))
     wednesday = at(2026, 6, 3, 18, 0)
-    assert not is_guarding(True, schedule, wednesday)
+    assert is_guarding(True, schedule, wednesday)
+    assert not schedule.allows(wednesday)
     assert is_guarding(True, schedule, at(2026, 6, 3, 9, 0))
     sunday = at(2026, 6, 7, 12, 0)
-    assert not is_guarding(True, schedule, sunday)
+    assert is_guarding(True, schedule, sunday)
+    assert not is_guarding(False, schedule, sunday)
 
 
 def test_overnight_window_uses_the_start_day():
@@ -42,10 +47,13 @@ def test_overnight_window_uses_the_start_day():
     assert not schedule.allows(at(2026, 6, 4, 23, 0))
 
 
-def test_empty_schedule_is_always_open():
+def test_empty_schedule_leaves_guarding_to_the_switch():
     schedule = Schedule("Europe/Amsterdam", ())
-    assert is_guarding(True, schedule, at(2026, 1, 1, 3, 0))
-    assert not is_guarding(False, schedule, at(2026, 1, 1, 3, 0))
+    moment = at(2026, 1, 1, 3, 0)
+    assert not schedule.allows(moment)
+    assert is_guarding(True, schedule, moment)
+    assert not is_guarding(False, schedule, moment)
+    assert guard_reason(True, False) == "guard_switch"
 
 
 def test_dutch_day_names_and_end_of_day():

@@ -1,4 +1,4 @@
-"""Guard is on when the HomeKit switch is on and the schedule is open."""
+"""Guarding is on when the HomeKit switch is on or the schedule is open."""
 
 from __future__ import annotations
 
@@ -83,18 +83,28 @@ class Schedule:
         return ZoneInfo(self.timezone)
 
     def allows(self, now: datetime) -> bool:
-        """An empty schedule means: always allowed. The switch then decides alone."""
+        """No windows: the schedule does not guard. Only the Guard switch counts."""
 
         if not self.windows:
-            return True
+            return False
         local = now.astimezone(self.zone()) if now.tzinfo else now.replace(tzinfo=self.zone())
         return any(window.contains(local) for window in self.windows)
 
 
 def is_guarding(switch_on: bool, schedule: Schedule, now: datetime) -> bool:
-    """Guarding is the AND of “nobody home” (the switch) and the schedule."""
+    """Guarding is the switch (nobody home) or an open schedule window."""
 
-    return bool(switch_on) and schedule.allows(now)
+    return bool(switch_on) or schedule.allows(now)
+
+
+def guard_reason(switch_on: bool, schedule_open: bool) -> str | None:
+    """Why guarding is on. The switch wins when both are true."""
+
+    if switch_on:
+        return "guard_switch"
+    if schedule_open:
+        return "schema"
+    return None
 
 
 def parse_days(raw: list) -> frozenset[int]:

@@ -101,7 +101,8 @@ class AppConfig:
     homekit: HomeKitConfig = field(default_factory=HomeKitConfig)
     camera: CameraConfig = field(default_factory=CameraConfig)
     guard: GuardConfig = field(default_factory=GuardConfig)
-    schedule: Schedule = field(default_factory=lambda: _all_day("Europe/Amsterdam"))
+    schedule: Schedule = field(default_factory=lambda: _empty_schedule("Europe/Amsterdam"))
+    schedule_edited: bool = False
     patrol: PatrolConfig = field(default_factory=PatrolConfig)
     faces: FaceConfig = field(default_factory=FaceConfig)
     web: WebConfig = field(default_factory=WebConfig)
@@ -120,8 +121,17 @@ class AppConfig:
         return Path.home() / ".config" / "reachy-guard" / "config.yaml"
 
 
-def _all_day(timezone: str) -> Schedule:
-    return Schedule(timezone, (Window(frozenset(range(7)), 0, 24 * 60),))
+def _empty_schedule(timezone: str) -> Schedule:
+    return Schedule(timezone, ())
+
+
+def _legacy_all_day(schedule: Schedule) -> bool:
+    """The all-week window older versions wrote as the default."""
+
+    if len(schedule.windows) != 1:
+        return False
+    window = schedule.windows[0]
+    return window.days == frozenset(range(7)) and window.start_minute == 0 and window.end_minute == 24 * 60
 
 
 def default_poses() -> list[Pose]:
@@ -156,13 +166,17 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
     web = raw.get("web") or {}
     alert = raw.get("alert") or {}
     timezone = str(guard.get("timezone") or "Europe/Amsterdam")
+    schedule_raw = raw.get("schedule") if isinstance(raw.get("schedule"), dict) else {}
+    edited = bool(schedule_raw.get("edited"))
     try:
         if "schedule" in raw and raw["schedule"] is not None:
             schedule = schedule_from_dict(raw["schedule"], timezone)
         else:
-            schedule = _all_day(timezone)
+            schedule = _empty_schedule(timezone)
     except ScheduleError as exc:
         raise ConfigError(str(exc)) from exc
+    if not edited and _legacy_all_day(schedule):
+        schedule = _empty_schedule(schedule.timezone)
     poses_raw = patrol.get("poses")
     poses = [_pose(item) for item in poses_raw] if poses_raw else default_poses()
     fallbacks = tuple(str(item) for item in robot.get("fallbacks") or DOCUMENTED_FALLBACKS)
@@ -212,6 +226,7 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             pitch_gain_deg=float(guard.get("pitch_gain_deg") or 20),
         ),
         schedule=schedule,
+        schedule_edited=edited,
         patrol=PatrolConfig(interval_s=float(patrol.get("interval_s") if patrol.get("interval_s") is not None else 20), poses=poses),
         faces=FaceConfig(
             threshold=float(faces.get("threshold") if faces.get("threshold") is not None else 0.82),
@@ -234,14 +249,23 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         if not file.is_file():
             raise ConfigError(f"Configuration file not found: {file}")
         raw = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
-        return from_dict(raw, file)
+        return _load_raw(raw, file)
     home = Path.home() / ".config" / "reachy-guard" / "config.yaml"
     local = Path("config.yaml")
     for candidate in (home, local):
         if candidate.is_file():
             raw = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
-            return from_dict(raw, candidate)
+            return _load_raw(raw, candidate)
     return from_dict({})
+
+
+def _load_raw(raw: dict, file: Path) -> AppConfig:
+    config = from_dict(raw, file)
+    schedule_raw = raw.get("schedule") if isinstance(raw.get("schedule"), dict) else None
+    legacy = bool(schedule_raw and schedule_raw.get("windows") and not config.schedule.windows and not config.schedule_edited)
+    if legacy:
+        save_config(config, file)
+    return config
 
 
 def to_dict(config: AppConfig) -> dict:
@@ -302,7 +326,11 @@ def to_dict(config: AppConfig) -> dict:
             "yaw_gain_deg": config.guard.yaw_gain_deg,
             "pitch_gain_deg": config.guard.pitch_gain_deg,
         },
-        "schedule": {"timezone": config.schedule.timezone, "windows": windows},
+        "schedule": {
+            "timezone": config.schedule.timezone,
+            "edited": bool(config.schedule_edited),
+            "windows": windows,
+        },
         "patrol": {"interval_s": config.patrol.interval_s, "poses": [pose(item) for item in config.patrol.poses]},
         "camera": {
             "width": config.camera.width,
@@ -340,4 +368,5 @@ def replace_schedule(config: AppConfig, windows: list[dict], timezone: str | Non
     except ScheduleError as exc:
         raise ConfigError(str(exc)) from exc
     config.schedule = Schedule(timezone=tz_name, windows=parsed)
+    config.schedule_edited = True
     config.guard.timezone = tz_name

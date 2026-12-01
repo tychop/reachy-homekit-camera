@@ -6,7 +6,7 @@ tags:
 
 # Reachy Guard
 
-Reachy Mini Wireless becomes a HomeKit camera for Apple Home. Guarding turns on when the **Guard** switch is on and the on-device schedule is open. No Home Assistant, and no Mac left on as a server: the process belongs on the robot itself.
+Reachy Mini Wireless becomes a HomeKit camera for Apple Home. Guarding turns on when the **Guard** switch is on or the on-device schedule is open. No Home Assistant, and no Mac left on as a server: the process belongs on the robot itself.
 
 The switch is a HomeKit accessory. A Home app automation turns it on when the last person leaves and off when someone arrives. The schedule (time zone Europe/Amsterdam, all day by default) stays on the device.
 
@@ -91,9 +91,9 @@ python3 -m reachy_homekit_camera enroll --name Tycho --image foto.jpg
 
 `config.example.yaml`. Without a file, the same defaults apply. The page writes changes to `~/.config/reachy-guard/config.yaml`. State (switches, faces, HomeKit keys) is in `~/.local/share/reachy-guard/`. HAP-python stores the pairing, not the setup code; that code is in `pairing.json` so the QR stays the same after a restart.
 
-Guard = switch on **and** schedule open. No windows in the schedule means: open all day, only the switch counts. An end time before the start time runs past midnight; the listed days are the days the window starts.
+Guard = switch on **or** an open schedule. The switch is “nobody home” (a Home automation). A window also guards when that switch is off. With no windows, only the switch counts. An end time before the start time runs past midnight; the listed days are the days the window starts. A stored 24/7 window from an older version that was never saved through the page is cleared on load.
 
-When the app starts, the robot wakes even if Guard is off. You then get live view immediately and can enroll a face. Patrol, detection, and the HomeKit motion sensor run only when Guard is on and the schedule is open.
+When the app starts, the robot wakes even if it is not guarding. You then get live view immediately and can enroll a face. Patrol, detection, and the HomeKit motion sensor run when Guard is on or the schedule is open. `/api/status` sets `guard_reason` to `guard`, `schema`, or `null`.
 
 By default it stays awake for the whole app run (`guard.idle_sleep_s: 0`). Set that to a number of seconds to sleep after that long without guarding. With no camera frame, the page sends a JPEG that says ASLEEP, not a broken icon.
 
@@ -101,7 +101,7 @@ While guarding, a patrol runs (poses in degrees, the same yaw and pitch as `crea
 
 Sound counts only when `speech_detected` stays on for about 1.5 s in a 2 s window, with a stable direction. The daemon gives no separate sound level, only that flag. There are 10 s between two sound turns, and the direction is ignored while the robot itself is moving. Motion counts only when a local blob stays for a few frames. A bbox larger than about 60% of the frame, or changed pixels spread evenly across the frame, is noise or a lighting jump. The mask stays on during and shortly after the robot's own movement.
 
-Only a local motion blob raises the HomeKit motion sensor, and only while Guard is on and the schedule is open. Outside that window, or if only sound turns the head, there is no notification and no `detection` line; the log then sets `notify_why` (for example `guard off`, `outside the schedule`, `sound only`). No beep and no speech. The wake sound at startup still comes from the SDK.
+Only a local motion blob raises the HomeKit motion sensor, and only while Guard is on or the schedule is open. Outside both, or if only sound turns the head, there is no notification and no `detection` line; the log then sets `notify_why` (`guard off and outside the schedule`, or `sound only`). No beep and no speech. The wake sound at startup still comes from the SDK.
 
 A `goto` can come back from the daemon as `time value is out of range [0,1]`. That is a known race at the end of a movement (the clock is read twice). The duration we send is always positive, the antenna wiggle waits until the head goto is done, and that one error counts as a finished movement instead of an aborted task.
 
@@ -150,10 +150,10 @@ Niet getest:
 
 ## English
 
-Reachy Guard turns a Reachy Mini Wireless into a HomeKit camera that runs on the robot. Guarding is on only when the HomeKit switch **Guard** is on (your Home automations should set it when the last person leaves and clear it when someone arrives) and the on-device schedule is open.
+Reachy Guard turns a Reachy Mini Wireless into a HomeKit camera that runs on the robot. Guarding is on when the HomeKit switch **Guard** is on (your Home automations should set it when the last person leaves and clear it when someone arrives) or the on-device schedule window is open. The default schedule has no windows, so only Guard guards until you save one.
 
 The stack is HAP-python ≥ 5.1 because that release speaks classic HomeKit Secure Video (recording management, a linked motion sensor, fragmented MP4 over the HomeKit Data Stream) inside the Python app. Scrypted and HAP-NodeJS are heavier than the Mini’s RAM budget. go2rtc is small, but stable HKSV is not there yet. The base install does not download a face model and does not depend on OpenCV. Numpy, PyYAML and zeroconf are already required by current `reachy-mini`, so a fresh pip install into `/venvs/apps_venv` adds roughly 20–40 MB plus an `ffmpeg` apt install.
 
-Default host is `reachy-mini.local`. Documented fallbacks are `reachy-mini.home` and `reachy-mini.local`. On the robot, localhost is tried first. Install with the steps above, `ffmpeg` required for live view and recording. Run `python3 -m reachy_homekit_camera --mock` without hardware. The app wakes the robot on startup even when Guard is off, and stays awake until the app exits. Set `guard.idle_sleep_s` to a positive number of seconds to sleep after that long without guarding. Patrol, detection and HKSV motion still require Guard and an open schedule. Detection turns use one clamped absolute head pose (yaw ±35°, pitch −10°…+15°). Sound turns require about 1.5 s of `speech_detected` with a stable direction, then a 10 s cooldown, and they never raise HomeKit motion or write a detection event. Full-frame or evenly spread motion is ignored. HomeKit motion is only a localized blob while Guard is on and the schedule is open. A real detection wiggles the antennas and makes no sound. The −170°…95° yaw in 0.1.5 was `look_at_image` / `look_at_world` stacking offsets; with detection off the same yaw reader stayed inside the ±25° patrol.
+Default host is `reachy-mini.local`. Documented fallbacks are `reachy-mini.home` and `reachy-mini.local`. On the robot, localhost is tried first. Install with the steps above, `ffmpeg` required for live view and recording. Run `python3 -m reachy_homekit_camera --mock` without hardware. The app wakes the robot on startup even when Guard is off, and stays awake until the app exits. Set `guard.idle_sleep_s` to a positive number of seconds to sleep after that long without guarding. Patrol, detection and HKSV motion run when Guard is on or the schedule is open. `/api/status` reports `guard_reason` as `guard`, `schema`, or `null`. Detection turns use one clamped absolute head pose (yaw ±35°, pitch −10°…+15°). Sound turns require about 1.5 s of `speech_detected` with a stable direction, then a 10 s cooldown, and they never raise HomeKit motion or write a detection event. Full-frame or evenly spread motion is ignored. HomeKit motion is only a localized blob while Guard is on or the schedule is open. A real detection wiggles the antennas and makes no sound. The −170°…95° yaw in 0.1.5 was `look_at_image` / `look_at_world` stacking offsets; with detection off the same yaw reader stayed inside the ±25° patrol.
 
 Nothing here was tested on a real robot or a Home hub. The known risks are an uncertified HKSV accessory, software-encoder heat next to the daemon’s hardware encoder, and motor wear from patrol. SDK calls are limited to documented methods; uncertain behavior sits behind `SdkRobot` and is listed above.

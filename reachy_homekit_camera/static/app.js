@@ -69,7 +69,8 @@ function render(status) {
     return;
   }
   const pill = $("pill");
-  pill.textContent = status.guarding ? "Guard on" : "Not guarding";
+  const reason = status.guard_reason === "schema" ? "Schedule on" : status.guard_reason === "guard" ? "Guard on" : "Not guarding";
+  pill.textContent = reason;
   pill.classList.toggle("on", status.guarding);
   const button = $("guard");
   button.setAttribute("aria-pressed", status.switch ? "true" : "false");
@@ -80,14 +81,17 @@ function render(status) {
     detection.setAttribute("aria-pressed", on ? "true" : "false");
     detection.textContent = on ? "On" : "Off";
   }
-  $("caption").textContent = status.guarding
-    ? "Guard on: patrol, motion, and recording."
-    : "Guard off. Live view stays on; patrol and recording do not.";
+  $("caption").textContent = status.guard_reason === "schema"
+    ? "Schedule open: patrol, motion, and recording, even while Guard is off."
+    : status.guard_reason === "guard_switch"
+      ? "Nobody home: patrol, motion, and recording."
+      : "Not guarding. Live video stays on; patrol and recording do not.";
   const face = status.face && status.face.known ? status.face.name : "onbekend";
   const event = status.last_event
     ? `${status.last_event.kind}, ${status.last_event.known ? status.last_event.name : "onbekend"}`
     : "nothing yet";
   $("facts").innerHTML = `
+    <div><dt>Reason</dt><dd>${status.guard_reason || "none"}</dd></div>
     <div><dt>Schema</dt><dd>${status.schedule_open ? "open" : "dicht"}</dd></div>
     <div><dt>Motion</dt><dd>${status.motion ? "yes" : "no"}${status.suppressed ? " (suppressed)" : ""}</dd></div>
     <div><dt>Laatste</dt><dd>${event}</dd></div>
@@ -95,7 +99,7 @@ function render(status) {
     <div><dt>Detector</dt><dd>${status.detector}</dd></div>
     <div><dt>Encoder</dt><dd>${status.encoder.ffmpeg ? (status.encoder.running ? "bezig" : "klaar") : "ffmpeg ontbreekt"}</dd></div>`;
   if (!ready) {
-    windows = status.schedule.length ? status.schedule : [{ days: [...days], start: "00:00", end: "23:59" }];
+    windows = status.schedule.slice();
     renderWindows();
     $("gevoelig").value = Math.round(status.sensitivity * 100);
     $("gevoelig-label").textContent = $("gevoelig").value + "%";

@@ -68,15 +68,16 @@ def test_sound_uses_the_doa_yaw_mapping_and_ignores_a_stale_angle():
     assert not heard.visual
 
 
-def test_switch_off_clears_guarding_even_inside_the_schedule():
+def test_switch_off_keeps_guarding_while_the_schedule_is_open():
     guard = controller()
     guard.prime(robot_awake=True)
     guard.set_switch(True)
-    assert guard.tick(NOW, 1.0, motion_score=0).guarding
+    assert guard.tick(NOW, 1.0, motion_score=0).guard_reason == "guard_switch"
     guard.set_switch(False)
     decision = guard.tick(NOW, 2.0, motion_score=100, cx=1, cy=0)
-    assert not decision.guarding and decision.sleep
-    assert not decision.motion_latched and decision.head is None
+    assert decision.guarding and not decision.sleep
+    assert decision.guard_reason == "schema"
+    assert decision.notify_why != "guard off"
 
 
 def test_patrol_pose_is_masked_on_the_following_tick():
