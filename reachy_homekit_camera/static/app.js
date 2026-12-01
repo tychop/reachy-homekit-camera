@@ -75,8 +75,8 @@ function render(status) {
   button.setAttribute("aria-pressed", status.switch ? "true" : "false");
   button.textContent = status.switch ? "Aan" : "Uit";
   $("caption").textContent = status.guarding
-    ? "Live zolang de robot wakker is."
-    : "The robot may sleep. The picture comes back when guarding starts, or when you wake it to enroll a face.";
+    ? "Guard on: patrol, motion, and recording."
+    : "Guard off. Live view stays on; patrol and recording do not.";
   const face = status.face && status.face.known ? status.face.name : "onbekend";
   const event = status.last_event
     ? `${status.last_event.kind}, ${status.last_event.known ? status.last_event.name : "onbekend"}`
@@ -118,7 +118,19 @@ function render(status) {
   if (hk.error) home.textContent = hk.error;
   else if (hk.paired) home.textContent = "Gekoppeld met Apple Home.";
   else if (hk.pin) {
-    home.innerHTML = `<p>Code <code>${hk.pin}</code></p><img alt="HomeKit QR" src="/api/homekit/qr.png?ts=${Date.now()}" />`;
+    home.replaceChildren();
+    const line = document.createElement("p");
+    line.append("Code ");
+    const code = document.createElement("code");
+    code.textContent = hk.pin;
+    line.append(code);
+    home.append(line);
+    if (hk.uri) {
+      const img = document.createElement("img");
+      img.alt = "HomeKit QR";
+      img.src = "/api/homekit/qr.png?ts=" + Date.now();
+      home.append(img);
+    }
   } else home.textContent = "HomeKit start…";
   $("mock").hidden = !status.mock;
 }

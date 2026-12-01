@@ -23,7 +23,10 @@ homekit:
 
 guard:
   timezone: Europe/Amsterdam
-  sleep_when_idle: true
+  # 0 = stay awake for the whole app run. A positive number of seconds
+  # is the idle timeout: sleep only after guarding has been off that long.
+  idle_sleep_s: 0
+  sleep_when_idle: false
   motion_hold_s: 8
   alert_cooldown_s: 25
   mask_tail_s: 0.7

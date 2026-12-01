@@ -91,7 +91,9 @@ python3 -m reachy_homekit_camera enroll --name Tycho --image foto.jpg
 
 Guard = switch on **and** schedule open. No windows in the schedule means: open all day, only the switch counts. An end time before the start time runs past midnight; the listed days are the days the window starts.
 
-When guarding turns off, the robot may sleep (`guard.sleep_when_idle`). The Mini camera only delivers a picture when it is awake. Home then shows a still frame “Reachy is sleeping”. Looking at the camera in the Home app does not wake it. The button on the page does, for two minutes, so you can enroll a face.
+When the app starts, the robot wakes even if Guard is off. You then get live view immediately and can enroll a face. Patrol, detection, and the HomeKit motion sensor run only when Guard is on and the schedule is open.
+
+By default it stays awake for the whole app run (`guard.idle_sleep_s: 0`). Set that to a number of seconds to sleep after that long without guarding. With no camera frame, the page sends a JPEG that says ASLEEP, not a broken icon.
 
 While guarding, a patrol runs (poses in degrees, the same yaw and pitch as `create_head_pose`). Motion or speech turns the head that way. For as long as the head itself is moving, plus a short tail (`mask_tail_s`), no motion event goes to HomeKit. That way HKSV does not record its own head.
 
@@ -115,7 +117,7 @@ Niet zeker, daarom geïsoleerd:
 - `get_frame` is documented in Python only as “uint8, HxWx3”. The media stack describes raw BGR over IPC. The encoder assumes BGR. If the SDK is RGB, the colors in Home are swapped.
 - The 40° yaw limit and the 160° body limit are a software cap for the fallback path (`yaw = -(doa − π/2)`, remainder on the body). `look_at_world` / `look_at_image` do their own IK on the robot. The pitch sign of the pixel fallback path is an assumption.
 - `goto_target(..., method="minjerk")` follows the public examples. If the installed enum rejects a string, the adapter tries `InterpolationTechnique.MIN_JERK` and then the default.
-- The JS lifecycle says embed apps should not wake or sleep themselves. This Python app does, because Guard off means sleep. The daemon often already wakes the robot before the app starts. Expect a wake sound and then, if Guard is off, the sleep sound. Not tried on hardware.
+- The JS lifecycle says embed apps should not wake or sleep themselves. This Python app calls `wake_up()` at start even when Guard is off, and only sleeps if `idle_sleep_s` is greater than 0. The daemon often already wakes the robot before the app. Expect the wake sound once at start. Not tested whether that doubles with the daemon wake.
 - Haar plus a 16×16 cosine is a household matcher, not a deep network. Without OpenCV there is only a center crop, usable for the mock and for a tightly framed photo, not as a detector.
 
 ## Niet getest op hardware
@@ -144,6 +146,6 @@ Reachy Guard turns a Reachy Mini Wireless into a HomeKit camera that runs on the
 
 The stack is HAP-python ≥ 5.1 because that release speaks classic HomeKit Secure Video (recording management, a linked motion sensor, fragmented MP4 over the HomeKit Data Stream) inside the Python app. Scrypted and HAP-NodeJS are heavier than the Mini’s RAM budget. go2rtc is small, but stable HKSV is not there yet. The base install does not download a face model and does not depend on OpenCV. Numpy, PyYAML and zeroconf are already required by current `reachy-mini`, so a fresh pip install into `/venvs/apps_venv` adds roughly 20–40 MB plus an `ffmpeg` apt install.
 
-Default host is `reachy-mini.local`. Documented fallbacks are `reachy-mini.home` and `reachy-mini.local`. On the robot, localhost is tried first. Install with the steps above, `ffmpeg` required for live view and recording. Run `python3 -m reachy_homekit_camera --mock` without hardware.
+Default host is `reachy-mini.local`. Documented fallbacks are `reachy-mini.home` and `reachy-mini.local`. On the robot, localhost is tried first. Install with the steps above, `ffmpeg` required for live view and recording. Run `python3 -m reachy_homekit_camera --mock` without hardware. The app wakes the robot on startup even when Guard is off, and stays awake until the app exits. Set `guard.idle_sleep_s` to a positive number of seconds to sleep after that long without guarding. Patrol, detection and HKSV motion still require Guard and an open schedule.
 
 Nothing here was tested on a real robot or a Home hub. The known risks are an uncertified HKSV accessory, software-encoder heat next to the daemon’s hardware encoder, and motor wear from patrol. SDK calls are limited to documented methods; uncertain behavior sits behind `SdkRobot` and is listed above.

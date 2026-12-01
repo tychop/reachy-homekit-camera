@@ -53,7 +53,8 @@ class CameraConfig:
 @dataclass
 class GuardConfig:
     timezone: str = "Europe/Amsterdam"
-    sleep_when_idle: bool = True
+    sleep_when_idle: bool = False
+    idle_sleep_s: float = 0.0
     motion_hold_s: float = 8.0
     alert_cooldown_s: float = 25.0
     mask_tail_s: float = 0.7
@@ -194,7 +195,8 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
         ),
         guard=GuardConfig(
             timezone=timezone,
-            sleep_when_idle=bool(guard.get("sleep_when_idle", True)),
+            sleep_when_idle=bool(guard.get("sleep_when_idle", False)),
+            idle_sleep_s=float(0 if guard.get("idle_sleep_s") is None else guard.get("idle_sleep_s")),
             motion_hold_s=float(guard.get("motion_hold_s") or 8),
             alert_cooldown_s=float(guard.get("alert_cooldown_s") or 25),
             mask_tail_s=float(guard.get("mask_tail_s") if guard.get("mask_tail_s") is not None else 0.7),
@@ -285,6 +287,7 @@ def to_dict(config: AppConfig) -> dict:
         "guard": {
             "timezone": config.guard.timezone,
             "sleep_when_idle": config.guard.sleep_when_idle,
+            "idle_sleep_s": config.guard.idle_sleep_s,
             "motion_hold_s": config.guard.motion_hold_s,
             "alert_cooldown_s": config.guard.alert_cooldown_s,
             "mask_tail_s": config.guard.mask_tail_s,

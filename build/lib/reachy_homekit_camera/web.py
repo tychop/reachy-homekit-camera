@@ -1,0 +1,241 @@
+"""Local page: status, schedule, faces, and the HomeKit code."""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import qrcode
+
+from reachy_homekit_camera.config import ConfigError, replace_schedule, save_config
+
+STATIC = Path(__file__).resolve().parent / "static"
+
+
+class ApiError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def handle(runtime_holder: dict, method: str, path: str, body: bytes):
+    runtime = runtime_holder.get("runtime")
+    if path == "/api/status":
+        if runtime is None:
+            return 200, {"ready": False}, "application/json"
+        return 200, runtime.status(), "application/json"
+    if runtime is None:
+        raise ApiError("De app start nog.", 503)
+    if path == "/api/snapshot.jpg" and method == "GET":
+        return 200, runtime.latest_jpeg, "image/jpeg"
+    if path == "/api/homekit/qr.png" and method == "GET":
+        status = runtime.status()
+        uri = (status.get("homekit") or {}).get("uri")
+        if not uri:
+            raise ApiError("No setup URI. Already paired, or HomeKit has not started.", 404)
+        return 200, _qr_png(uri), "image/png"
+    if path == "/api/guard" and method == "POST":
+        payload = _json(body)
+        runtime.set_switch(bool(payload.get("on")))
+        return 200, {"on": runtime.switch_on}, "application/json"
+    if path == "/api/schema" and method == "POST":
+        payload = _json(body)
+        try:
+            replace_schedule(runtime.config, list(payload.get("windows") or []), payload.get("timezone"))
+        except ConfigError as exc:
+            raise ApiError(str(exc)) from exc
+        runtime.controller.settings.schedule = runtime.config.schedule
+        save_config(runtime.config)
+        return 200, {"ok": True}, "application/json"
+    if path == "/api/sensitivity" and method == "POST":
+        payload = _json(body)
+        value = float(payload.get("value"))
+        if not 0.0 <= value <= 1.0:
+            raise ApiError("Sensitivity must be between 0 and 1.")
+        runtime.config.camera.sensitivity = value
+        runtime.controller.settings.sensitivity = value
+        save_config(runtime.config)
+        return 200, {"value": value}, "application/json"
+    if path == "/api/faces" and method == "POST":
+        payload = _json(body)
+        try:
+            person_id = runtime.enroll_current(str(payload.get("name") or ""))
+        except RuntimeError as exc:
+            raise ApiError(str(exc)) from exc
+        except ValueError as exc:
+            raise ApiError(str(exc)) from exc
+        return 200, {"id": person_id}, "application/json"
+    if path.startswith("/api/faces/") and method == "DELETE":
+        person_id = path.rsplit("/", 1)[-1]
+        if not runtime.gallery.delete(person_id):
+            raise ApiError("Onbekend gezicht.", 404)
+        return 200, {"ok": True}, "application/json"
+    if path == "/api/wakker" and method == "POST":
+        runtime.wake_for_enroll()
+        return 200, {"ok": True}, "application/json"
+    if path == "/api/simuleer" and method == "POST":
+        if not runtime.mock:
+            raise ApiError("Simulatie bestaat alleen in mock-modus.")
+        payload = _json(body)
+        kind = str(payload.get("kind") or "")
+        robot = runtime.robot
+        if kind == "motion":
+            robot.poke_motion()
+        elif kind == "links":
+            robot.poke_speech(0.4)
+        elif kind == "rechts":
+            robot.poke_speech(2.6)
+        elif kind == "onbekend":
+            robot.face = "unknown"
+            robot.poke_motion()
+        elif kind == "bekend":
+            robot.face = "known"
+        else:
+            raise ApiError("Onbekende simulatie.")
+        return 200, {"ok": True}, "application/json"
+    raise ApiError("Not found.", 404)
+
+
+def _json(body: bytes) -> dict:
+    if not body:
+        return {}
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ApiError("Ongeldige JSON.") from exc
+    if not isinstance(data, dict):
+        raise ApiError("Expected a JSON object.")
+    return data
+
+
+def _qr_png(uri: str) -> bytes:
+    image = qrcode.make(uri)
+    from io import BytesIO
+
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def mount_fastapi(app, holder: dict) -> None:
+    from fastapi import Request, Response
+    from fastapi.responses import FileResponse, JSONResponse
+
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "DELETE"])
+    async def api(rest: str, request: Request):
+        body = await request.body()
+        try:
+            status, payload, content_type = handle(holder, request.method, "/api/" + rest, body)
+        except ApiError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=exc.status)
+        if content_type == "application/json":
+            return JSONResponse(payload, status_code=status)
+        return Response(content=payload, media_type=content_type, status_code=status)
+
+    stream_stop = threading.Event()
+
+    @app.get("/api/stream.mjpg")
+    def stream():
+        from fastapi.responses import StreamingResponse
+
+        def gen():
+            while not stream_stop.is_set():
+                runtime = holder.get("runtime")
+                frame = runtime.latest_jpeg if runtime else b""
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
+                stream_stop.wait(0.25)
+
+        return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+class _Handler(BaseHTTPRequestHandler):
+    holder: dict = {}
+    stop_event: threading.Event = threading.Event()
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._dispatch()
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._dispatch()
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._dispatch()
+
+    def log_message(self, fmt: str, *args) -> None:
+        return
+
+    def _dispatch(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/api/stream.mjpg":
+            self._mjpeg()
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        if path.startswith("/api/"):
+            try:
+                status, payload, content_type = handle(self.holder, self.command, path, body)
+            except ApiError as exc:
+                raw = json.dumps({"error": str(exc)}).encode("utf-8")
+                self._send(exc.status, raw, "application/json")
+                return
+            if content_type == "application/json":
+                raw = json.dumps(payload).encode("utf-8")
+            else:
+                raw = payload
+            self._send(status, raw, content_type)
+            return
+        self._static(path)
+
+    def _send(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _static(self, path: str) -> None:
+        if path in {"/", ""}:
+            target = (STATIC / "index.html").resolve()
+        elif path.startswith("/static/"):
+            target = (STATIC / path[len("/static/") :]).resolve()
+            if STATIC.resolve() not in target.parents:
+                self._send(404, b"not found", "text/plain; charset=utf-8")
+                return
+        else:
+            self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        if not target.is_file():
+            self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        self._send(200, target.read_bytes(), mime)
+
+    def _mjpeg(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        while not self.stop_event.is_set():
+            runtime = self.holder.get("runtime")
+            frame = runtime.latest_jpeg if runtime else b""
+            try:
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                break
+            if self.stop_event.wait(0.25):
+                break
+
+
+def serve_http(holder: dict, host: str, port: int, stop_event: threading.Event) -> ThreadingHTTPServer:
+    handler = type("ReachyHandler", (_Handler,), {"holder": holder, "stop_event": stop_event})
+    server = ThreadingHTTPServer((host, port), handler)
+    thread = threading.Thread(target=server.serve_forever, name="reachy-http", daemon=True)
+    thread.start()
+    return server

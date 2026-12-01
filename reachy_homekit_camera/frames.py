@@ -42,12 +42,19 @@ def bgr_to_jpeg(frame: np.ndarray, quality: int = 70) -> bytes:
 
 
 def sleep_jpeg(width: int = 640, height: int = 480) -> bytes:
+    """A valid JPEG even when the camera has no frame yet. Not a broken image icon."""
+
     image = Image.new("RGB", (width, height), (28, 36, 32))
     draw = ImageDraw.Draw(image)
-    draw.rectangle((24, 24, width - 24, height - 24), outline=(196, 146, 70), width=3)
-    font = ImageFont.load_default()
-    draw.text((48, height // 2 - 24), "Reachy slaapt", fill=(236, 224, 200), font=font)
-    draw.text((48, height // 2 + 4), "Guard staat uit.", fill=(180, 170, 150), font=font)
+    draw.rectangle((18, 18, width - 18, height - 18), outline=(196, 146, 70), width=6)
+    try:
+        font = ImageFont.load_default(size=64)
+        small = ImageFont.load_default(size=22)
+    except TypeError:
+        font = ImageFont.load_default()
+        small = font
+    draw.text((width // 2, height // 2 - 20), "SLAAPT", fill=(236, 224, 200), font=font, anchor="mm")
+    draw.text((width // 2, height // 2 + 48), "Reachy slaapt", fill=(180, 170, 150), font=small, anchor="mm")
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=80)
     return buffer.getvalue()

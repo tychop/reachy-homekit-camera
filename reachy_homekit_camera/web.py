@@ -31,7 +31,7 @@ def handle(runtime_holder: dict, method: str, path: str, body: bytes):
     if runtime is None:
         raise ApiError("De app start nog.", 503)
     if path == "/api/snapshot.jpg" and method == "GET":
-        return 200, runtime.latest_jpeg, "image/jpeg"
+        return 200, runtime.snapshot_jpeg(), "image/jpeg"
     if path == "/api/homekit/qr.png" and method == "GET":
         status = runtime.status()
         uri = (status.get("homekit") or {}).get("uri")
@@ -123,10 +123,9 @@ def _qr_png(uri: str) -> bytes:
 
 def mount_fastapi(app, holder: dict) -> None:
     from fastapi import Request, Response
-    from fastapi.responses import FileResponse, JSONResponse
+    from fastapi.responses import JSONResponse, StreamingResponse
 
-    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "DELETE"])
-    async def api(rest: str, request: Request):
+    async def api(rest: str, request: Request) -> Response:
         body = await request.body()
         try:
             status, payload, content_type = handle(holder, request.method, "/api/" + rest, body)
@@ -138,18 +137,24 @@ def mount_fastapi(app, holder: dict) -> None:
 
     stream_stop = threading.Event()
 
-    @app.get("/api/stream.mjpg")
     def stream():
-        from fastapi.responses import StreamingResponse
-
         def gen():
             while not stream_stop.is_set():
                 runtime = holder.get("runtime")
-                frame = runtime.latest_jpeg if runtime else b""
+                frame = runtime.snapshot_jpeg() if runtime else b""
                 yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
                 stream_stop.wait(0.25)
 
         return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    # Specifieke route vóór de vangnet-route, anders eet {rest:path} hem op.
+    app.add_api_route("/api/stream.mjpg", stream, methods=["GET"])
+
+    # `from __future__ import annotations` stores this as the string "Request".
+    # FastAPI looks that name up in the module globals, does not find it (the
+    # staat hier lokaal) en eist dan ?request= op élke call: HTTP 422.
+    api.__annotations__["request"] = Request
+    app.add_api_route("/api/{rest:path}", api, methods=["GET", "POST", "DELETE"])
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -223,7 +228,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         while not self.stop_event.is_set():
             runtime = self.holder.get("runtime")
-            frame = runtime.latest_jpeg if runtime else b""
+            frame = runtime.snapshot_jpeg() if runtime else b""
             try:
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
                 self.wfile.flush()

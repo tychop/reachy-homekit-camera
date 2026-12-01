@@ -79,6 +79,8 @@ class Runtime:
         self.homekit_root = None
         self.homekit_error = ""
         self._thread: threading.Thread | None = None
+        self._idle_since: float | None = None
+        self._asleep = False
 
     @property
     def mock(self) -> bool:
@@ -96,7 +98,7 @@ class Runtime:
     def enroll_current(self, name: str) -> str:
         frame = self.latest_frame
         if frame is None:
-            raise RuntimeError("No picture. Turn Guard on or wake the robot.")
+            raise RuntimeError("No picture yet. The camera starts once the robot is awake.")
         embedding = self.face_encoder.embed(frame)
         if not embedding:
             raise RuntimeError("No face in the picture.")
@@ -104,14 +106,38 @@ class Runtime:
         return person.id
 
     def start_background(self) -> None:
-        try:
-            awake = self.robot.is_awake()
-        except Exception:  # noqa: BLE001
-            log.exception("Wakker-status onbekend")
-            awake = None
-        self.controller.prime(awake)
+        """Wake at startup, even when Guard is off.
+
+        `prime(True)` voorkomt dat de eerste tik meteen weer een slaap-commando
+        The mask covers the wake move when guarding is already on.
+        """
+
+        self._idle_since = None
+        self._asleep = False
+        self.controller.prime(True)
+        self.controller.mask.begin_movement(time.monotonic(), self.config.guard.wake_mask_s)
+        self.mover.submit(self.robot.wake)
         self._thread = threading.Thread(target=self._loop, name="reachy-guard", daemon=True)
         self._thread.start()
+
+    def stay_awake(self, mono: float, busy: bool) -> bool:
+        """True zolang de camera aan moet.
+
+        `idle_sleep_s` 0 (the default) means stay awake for the whole app run.
+        A positive value is how many seconds without guarding (and without an
+        inschrijf-venster) waarna de robot alsnog mag slapen.
+        """
+
+        limit = float(self.config.guard.idle_sleep_s)
+        if limit <= 0:
+            self._idle_since = None
+            return True
+        if busy:
+            self._idle_since = None
+            return True
+        if self._idle_since is None:
+            self._idle_since = mono
+        return (mono - self._idle_since) < limit
 
     def run_homekit(self) -> None:
         try:
@@ -138,6 +164,12 @@ class Runtime:
         self.pipeline.close()
         if self._thread is not None:
             self._thread.join(timeout=2)
+
+    def snapshot_jpeg(self) -> bytes:
+        data = self.latest_jpeg or self._sleep_jpeg
+        if data:
+            return data
+        return sleep_jpeg(self.config.camera.width, self.config.camera.height)
 
     def status(self) -> dict:
         with self._lock:
@@ -202,9 +234,8 @@ class Runtime:
             self.robot.clear_speech_if_expired()
         now = datetime.now(ZoneInfo(self.config.schedule.timezone))
         enroll = mono < self._enroll_until
-        want_video = enroll or (
-            self.controller.switch_on and self.controller.settings.schedule.allows(now)
-        ) or self.controller.was_guarding
+        guarding_now = self.controller.switch_on and self.controller.settings.schedule.allows(now)
+        want_video = self.stay_awake(mono, guarding_now or enroll)
         frame = None
         score = None
         cx = cy = None
@@ -241,9 +272,11 @@ class Runtime:
             frame_w=self.config.camera.width,
             frame_h=self.config.camera.height,
         )
-        if decision.wake:
+        if want_video and self._asleep:
+            self._asleep = False
             self.mover.submit(self.robot.wake)
-        if decision.sleep and self.config.guard.sleep_when_idle and not enroll:
+        elif not want_video and not self._asleep:
+            self._asleep = True
             self.encoder.stop()
             self.mover.submit(self.robot.sleep)
         if decision.guarding:
