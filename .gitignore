@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 *.egg-info/
 .local/
+build/
 homekit.state
 *.state
 config.yaml
