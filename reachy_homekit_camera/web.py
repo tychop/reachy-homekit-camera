@@ -7,7 +7,7 @@ import mimetypes
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import qrcode
 
@@ -22,12 +22,20 @@ class ApiError(Exception):
         self.status = status
 
 
-def handle(runtime_holder: dict, method: str, path: str, body: bytes):
+def handle(runtime_holder: dict, method: str, path: str, body: bytes, query: dict | None = None):
     runtime = runtime_holder.get("runtime")
     if path == "/api/status":
         if runtime is None:
             return 200, {"ready": False}, "application/json"
         return 200, runtime.status(), "application/json"
+    if path == "/api/motion-log" and method == "GET":
+        if runtime is None:
+            return 200, {"entries": []}, "application/json"
+        try:
+            count = int((query or {}).get("n", 500))
+        except (TypeError, ValueError) as exc:
+            raise ApiError("n moet een geheel getal zijn.") from exc
+        return 200, {"entries": runtime.motion.tail(count)}, "application/json"
     if runtime is None:
         raise ApiError("De app start nog.", 503)
     if path == "/api/snapshot.jpg" and method == "GET":
@@ -128,7 +136,8 @@ def mount_fastapi(app, holder: dict) -> None:
     async def api(rest: str, request: Request) -> Response:
         body = await request.body()
         try:
-            status, payload, content_type = handle(holder, request.method, "/api/" + rest, body)
+            query = {key: values[-1] for key, values in parse_qs(request.url.query).items()}
+            status, payload, content_type = handle(holder, request.method, "/api/" + rest, body, query)
         except ApiError as exc:
             return JSONResponse({"error": str(exc)}, status_code=exc.status)
         if content_type == "application/json":
@@ -181,9 +190,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
+        query = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
         if path.startswith("/api/"):
             try:
-                status, payload, content_type = handle(self.holder, self.command, path, body)
+                status, payload, content_type = handle(self.holder, self.command, path, body, query)
             except ApiError as exc:
                 raw = json.dumps({"error": str(exc)}).encode("utf-8")
                 self._send(exc.status, raw, "application/json")

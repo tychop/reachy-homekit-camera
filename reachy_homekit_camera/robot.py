@@ -164,6 +164,16 @@ class MockRobot:
             if time.monotonic() > until:
                 self._speech = None
 
+    def sample_pose(self) -> dict | None:
+        with self._lock:
+            return {
+                "roll_deg": 0.0,
+                "pitch_deg": self.pitch_deg,
+                "yaw_deg": self.yaw_deg,
+                "body_yaw_deg": None,
+                "body_yaw_source": None,
+            }
+
 
 class SdkRobot:
     """Dunne schil om een al verbonden `ReachyMini` uit `ReachyMiniApp.run`."""
@@ -174,12 +184,21 @@ class SdkRobot:
         self.host = base_url
         self._doa_at = 0.0
         self._doa: tuple[float, bool] | None = None
+        self.motion_trace = None
 
     def wake(self) -> None:
         """Enable torque, then the wake pose. Otherwise you only hear the sound."""
 
         self._enable_motors()
-        self.mini.wake_up()
+        try:
+            self.mini.wake_up()
+        except Exception as exc:  # noqa: BLE001
+            self._trace_failure("wake", exc)
+            raise
+        self._trace(
+            {"kind": "sound", "which": "wake_up.wav", "reason": "sdk wake_up speelt wake_up.wav"},
+            "sound wake_up.wav reason=sdk wake_up",
+        )
         mode = read_motor_mode(self.base_url)
         if mode == "disabled":
             log.error(
@@ -203,7 +222,15 @@ class SdkRobot:
             log.exception("enable_motors() faalde")
 
     def sleep(self) -> None:
-        self.mini.goto_sleep()
+        try:
+            self.mini.goto_sleep()
+        except Exception as exc:  # noqa: BLE001
+            self._trace_failure("sleep", exc)
+            raise
+        self._trace(
+            {"kind": "sound", "which": "go_sleep.wav", "reason": "sdk goto_sleep speelt go_sleep.wav"},
+            "sound go_sleep.wav reason=sdk goto_sleep",
+        )
 
     def is_awake(self) -> bool | None:
         return read_awake(self.base_url)
@@ -211,7 +238,11 @@ class SdkRobot:
     def goto_pose(self, yaw_deg: float, pitch_deg: float, body_yaw_deg: float | None, duration_s: float) -> None:
         pose = _head_pose(yaw_deg, pitch_deg)
         body = None if body_yaw_deg is None else math.radians(body_yaw_deg)
-        _goto_target(self.mini, pose, body, duration_s)
+        try:
+            _goto_target(self.mini, pose, body, duration_s)
+        except Exception as exc:  # noqa: BLE001
+            self._trace_failure("goto", exc)
+            raise
 
     def look_at_sound(self, angle_rad: float, duration_s: float) -> None:
         """Officieel DoA-voorbeeld: hoofdpunt [sin θ, cos θ, 0], daarna `look_at_world`."""
@@ -230,7 +261,8 @@ class SdkRobot:
                 ]
             self.mini.look_at_world(world[0], world[1], world[2], duration=duration_s)
             return
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            self._trace_failure("sound-turn", exc)
             log.exception("look_at_world faalde, val terug op yaw")
         from reachy_homekit_camera.doa import doa_to_yaw
 
@@ -241,7 +273,8 @@ class SdkRobot:
         try:
             self.mini.look_at_image(int(u), int(v), duration=duration_s)
             return
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            self._trace_failure("detector", exc)
             log.info("look_at_image is unavailable, falling back to yaw/pitch")
         from reachy_homekit_camera.doa import offset_to_yaw_pitch
 
@@ -252,6 +285,61 @@ class SdkRobot:
 
     def play_sound(self, path: str) -> None:
         self.mini.media.play_sound(path)
+
+    def sample_pose(self) -> dict | None:
+        """Gemeten houding. Eerste gewricht is de yaw vóór de stewart-motoren (SDK-commentaar)."""
+
+        roll = pitch = yaw = None
+        pose_error = None
+        getter = getattr(self.mini, "get_current_head_pose", None)
+        if callable(getter):
+            try:
+                from reachy_homekit_camera.motionlog import rpy_deg_from_matrix
+
+                roll, pitch, yaw = rpy_deg_from_matrix(getter())
+            except Exception as exc:  # noqa: BLE001
+                pose_error = f"{type(exc).__name__}: {exc}"
+        body = None
+        joints = None
+        antennas = None
+        joint_getter = getattr(self.mini, "get_current_joint_positions", None)
+        if callable(joint_getter):
+            try:
+                head, antenna_positions = joint_getter()
+                joints = [float(value) for value in head]
+                antennas = [float(value) for value in antenna_positions]
+                if joints:
+                    body = math.degrees(joints[0])
+            except Exception as exc:  # noqa: BLE001
+                pose_error = f"{type(exc).__name__}: {exc}"
+        if roll is None and body is None and pose_error is None:
+            return None
+        return {
+            "roll_deg": roll,
+            "pitch_deg": pitch,
+            "yaw_deg": yaw,
+            "body_yaw_deg": body,
+            "body_yaw_source": "get_current_joint_positions()[0] rad, SDK-commentaar: yaw vóór stewart",
+            "head_joints_rad": joints,
+            "antennas_rad": antennas,
+            "error": pose_error,
+        }
+
+    def _trace(self, record: dict, summary: str | None = None) -> None:
+        tracer = getattr(self, "motion_trace", None)
+        if tracer is None:
+            return
+        try:
+            tracer(record, summary)
+        except Exception:  # noqa: BLE001
+            log.debug("motion trace faalde", exc_info=True)
+
+    def _trace_failure(self, source: str, exc: BaseException) -> None:
+        text = f"{type(exc).__name__}: {exc}"
+        from reachy_homekit_camera.motionlog import is_ik_error
+
+        kind = "ik" if is_ik_error(text) else "exception"
+        self._trace({"kind": kind, "source": source, "error": text}, f"{kind} {source}: {text}")
 
     def get_frame(self):
         media = getattr(self.mini, "media", None)

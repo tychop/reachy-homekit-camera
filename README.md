@@ -60,7 +60,7 @@ curl -X PUT http://127.0.0.1:8000/api/apps/startup-app \
   -d '{"startup_app":"reachy_homekit_camera"}'
 ```
 
-De pagina staat op `http://reachy-mini.local:8091`. Logs: `sudo journalctl -u reachy-mini-daemon -f`.
+De pagina staat op `http://reachy-mini.local:8091`. Logs: `sudo journalctl -u reachy-mini-daemon -f`. Moves, detection, sounds, and IK errors are in `~/.local/share/reachy-guard/motion.jsonl` (about 5 MB at most) and at `GET /api/motion-log?n=500`. The journal gets one line per command, patrol transition, sound, and IK error. The 5 Hz pose and every detector decision stay in the jsonl file only.
 
 Pairing: open the page, read the code or scan the QR, and add an accessory in Home. The bridge is called Reachy Guard, the camera Reachy Mini, the switch Guard.
 

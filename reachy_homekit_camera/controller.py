@@ -63,6 +63,23 @@ class GuardSettings:
         return 30.0 - sensitivity * 28.0
 
 
+def _detector_why(decision: Decision) -> str:
+    if not decision.guarding:
+        return "not guarding"
+    if decision.masked and decision.head is None:
+        return "masked during own movement"
+    head = decision.head
+    if head is None:
+        return "no turn: below threshold, inside the dead zone, or patrol is waiting"
+    if head.kind == "sound":
+        return "spraak buiten dode zone"
+    if head.kind == "pixel":
+        return "beeldzwaartepunt buiten dode zone"
+    if head.kind == "pose":
+        return "patrol waypoint"
+    return head.kind
+
+
 class GuardController:
     def __init__(self, settings: GuardSettings) -> None:
         self.settings = settings
@@ -138,7 +155,7 @@ class GuardController:
                 self.mask.begin_movement(mono, head.duration_s)
                 self.patrol.defer(mono, head.duration_s)
 
-        return Decision(
+        decision = Decision(
             guarding=guarding,
             schedule_open=schedule_open,
             wake=wake,
@@ -151,6 +168,48 @@ class GuardController:
             masked=masked,
             head=head,
         )
+        self._trace_detector(
+            decision,
+            motion_score=motion_score,
+            cx=cx,
+            cy=cy,
+            speech=speech_hit,
+            doa_rad=doa_rad,
+        )
+        return decision
+
+    def _trace_detector(self, decision: Decision, **fields) -> None:
+        tracer = getattr(self, "trace", None)
+        if tracer is None:
+            return
+        head = decision.head
+        if head is None and not decision.guarding and not decision.motion_rising and not decision.suppressed:
+            return
+        if head is None and decision.guarding and fields.get("motion_score") is None and not decision.masked:
+            return
+        why = _detector_why(decision)
+        try:
+            tracer(
+                {
+                    "kind": "detector",
+                    "motion_score": fields.get("motion_score"),
+                    "cx": fields.get("cx"),
+                    "cy": fields.get("cy"),
+                    "speech": fields.get("speech"),
+                    "doa_rad": fields.get("doa_rad"),
+                    "guarding": decision.guarding,
+                    "masked": decision.masked,
+                    "suppressed": decision.suppressed,
+                    "motion_rising": decision.motion_rising,
+                    "chosen": None if head is None else head.kind,
+                    "yaw_deg": None if head is None else head.yaw_deg,
+                    "pitch_deg": None if head is None else head.pitch_deg,
+                    "body_yaw_deg": None if head is None else head.body_yaw_deg,
+                    "why": why,
+                }
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     def _choose_head(
         self,

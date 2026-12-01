@@ -16,6 +16,7 @@ from reachy_homekit_camera.faces import FaceEncoder, FaceHit, Gallery
 from reachy_homekit_camera.frames import bgr_to_jpeg, scale_bgr, sleep_jpeg
 from reachy_homekit_camera.homekit import make_driver, setup_uri
 from reachy_homekit_camera.motion_detect import compare, prepare
+from reachy_homekit_camera.motionlog import MotionLog
 from reachy_homekit_camera.pipeline import Pipeline
 from reachy_homekit_camera.robot import MockRobot, MoveGate
 from reachy_homekit_camera.statefile import SwitchState
@@ -81,6 +82,11 @@ class Runtime:
         self._thread: threading.Thread | None = None
         self._idle_since: float | None = None
         self._asleep = False
+        self._sample_thread: threading.Thread | None = None
+        self.motion = MotionLog(config.data_dir() / "motion.jsonl")
+        self.controller.trace = self._trace_detector
+        self.controller.patrol.listener = self._trace_patrol
+        setattr(self.robot, "motion_trace", self._motion_trace)
 
     @property
     def mock(self) -> bool:
@@ -117,6 +123,8 @@ class Runtime:
         self.controller.prime(True)
         self.controller.mask.begin_movement(time.monotonic(), self.config.guard.wake_mask_s)
         self.mover.submit(self.robot.wake)
+        self._sample_thread = threading.Thread(target=self._sample_loop, name="reachy-pose", daemon=True)
+        self._sample_thread.start()
         self._thread = threading.Thread(target=self._loop, name="reachy-guard", daemon=True)
         self._thread.start()
 
@@ -164,6 +172,8 @@ class Runtime:
         self.pipeline.close()
         if self._thread is not None:
             self._thread.join(timeout=2)
+        if self._sample_thread is not None:
+            self._sample_thread.join(timeout=1)
 
     def snapshot_jpeg(self) -> bytes:
         data = self.latest_jpeg or self._sleep_jpeg
@@ -302,7 +312,55 @@ class Runtime:
                 "masked": decision.masked,
             }
 
+    def _sample_loop(self) -> None:
+        while not self.stop.wait(0.2):
+            if self._asleep:
+                continue
+            try:
+                sample = self.robot.sample_pose()
+            except Exception as exc:  # noqa: BLE001
+                self.motion.write({"kind": "exception", "source": "pose-sample", "error": f"{type(exc).__name__}: {exc}"})
+                continue
+            if sample:
+                self.motion.write({"kind": "pose", **sample})
+
+    def _trace_detector(self, record: dict) -> None:
+        # Every tick, only in the jsonl file. The journal gets the commands.
+        self.motion.write(record)
+
+    def _trace_patrol(self, event: dict) -> None:
+        self.motion.note(
+            {"kind": "patrol", **event},
+            f"patrol {event.get('event')} index={event.get('index')} yaw={event.get('yaw_deg')}",
+        )
+
+    def _motion_trace(self, record: dict, summary: str | None = None) -> None:
+        self.motion.note(record, summary)
+
     def _look(self, head) -> None:
+        source = {"pose": "patrol", "pixel": "detector", "sound": "sound-turn"}.get(head.kind, head.kind)
+        method = {"pose": "minjerk", "pixel": "look_at_image", "sound": "look_at_world"}.get(head.kind, "minjerk")
+        body = head.body_yaw_deg
+        self.motion.note(
+            {
+                "kind": "command",
+                "source": source,
+                "roll_deg": 0.0,
+                "pitch_deg": head.pitch_deg,
+                "yaw_deg": head.yaw_deg,
+                "body_yaw_deg": body,
+                "antennas_deg": None,
+                "duration_s": head.duration_s,
+                "method": method,
+                "doa_rad": head.doa_rad,
+                "pixel_u": head.u,
+                "pixel_v": head.v,
+            },
+            (
+                f"commando {source} yaw={head.yaw_deg:.1f} pitch={head.pitch_deg:.1f} "
+                f"body={body} duur={head.duration_s:.2f}s {method}"
+            ),
+        )
         width, height = self.config.camera.width, self.config.camera.height
         if head.kind == "sound" and head.doa_rad is not None:
             angle = head.doa_rad
@@ -333,9 +391,14 @@ class Runtime:
         if mono - self._last_alert < self.config.guard.alert_cooldown_s:
             return
         self._last_alert = mono
-        threading.Thread(target=self._play, args=(hit,), daemon=True).start()
+        reason = f"detectie:{kind}"
+        if hit.known and hit.name:
+            reason = f"{reason} naam={hit.name}"
+        else:
+            reason = f"{reason} onbekend"
+        threading.Thread(target=self._play, args=(hit, reason), daemon=True).start()
 
-    def _play(self, hit: FaceHit) -> None:
+    def _play(self, hit: FaceHit, reason: str) -> None:
         path = self._chirp
         if self.config.alert.say:
             if hit.known and hit.name:
@@ -345,6 +408,10 @@ class Runtime:
             spoken = self.config.data_dir() / "alert.wav"
             if speak_to_wav(text, spoken):
                 path = spoken
+        self.motion.note(
+            {"kind": "sound", "which": str(path), "reason": reason},
+            f"sound {path} reason={reason}",
+        )
         try:
             self.robot.play_sound(str(path))
         except Exception:  # noqa: BLE001

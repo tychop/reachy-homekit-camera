@@ -20,14 +20,40 @@ class Patrol:
         self.interval_s = max(0.0, float(interval_s))
         self.index = 0
         self.next_mono = 0.0
+        self.listener = None
+
+    def _emit(self, event: dict) -> None:
+        listener = self.listener
+        if listener is None:
+            return
+        try:
+            listener(event)
+        except Exception:  # noqa: BLE001 - logging must not stop the move
+            pass
 
     def defer(self, now: float, seconds: float) -> None:
+        before = self.next_mono
         self.next_mono = max(self.next_mono, float(now) + max(0.0, seconds))
+        if self.next_mono != before:
+            self._emit({"event": "defer", "at_mono": float(now), "seconds": float(seconds), "next_mono": self.next_mono})
 
     def due(self, now: float) -> Pose | None:
         if not self.poses or now < self.next_mono:
             return None
         pose = self.poses[self.index % len(self.poses)]
+        taken = self.index
         self.index += 1
         self.next_mono = float(now) + pose.duration_s + pose.hold_s + self.interval_s
+        self._emit(
+            {
+                "event": "waypoint",
+                "index": taken,
+                "yaw_deg": pose.yaw_deg,
+                "pitch_deg": pose.pitch_deg,
+                "body_yaw_deg": pose.body_yaw_deg,
+                "duration_s": pose.duration_s,
+                "hold_s": pose.hold_s,
+                "next_mono": self.next_mono,
+            }
+        )
         return pose
