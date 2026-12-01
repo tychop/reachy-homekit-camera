@@ -35,10 +35,12 @@ def absolute_look(
     current_pitch: float,
     offset_yaw: float,
     offset_pitch: float,
+    yaw_min: float = -HEAD_YAW_LIMIT_DEG,
+    yaw_max: float = HEAD_YAW_LIMIT_DEG,
 ) -> tuple[float, float]:
     """One absolute head pose: the current angle plus the offset, then clamped."""
 
-    yaw = clamp(current_yaw + offset_yaw, -HEAD_YAW_LIMIT_DEG, HEAD_YAW_LIMIT_DEG)
+    yaw = clamp(current_yaw + offset_yaw, yaw_min, yaw_max)
     pitch = clamp(current_pitch + offset_pitch, PITCH_MIN_DEG, PITCH_MAX_DEG)
     return yaw, pitch
 
@@ -90,6 +92,29 @@ class SoundTurnGate:
             return None
         self.samples.clear()
         return sum(angles) / len(angles)
+
+
+class SoundHabituation:
+    """Ignore a sound that keeps coming from the same world direction (a TV, a radio).
+
+    Every accepted or ignored turn toward a direction is remembered for
+    `window_s`. Once `limit` of them lie within `spread_deg`, that direction no
+    longer turns the head, for as long as it keeps sounding.
+    """
+
+    def __init__(self, limit: int = 3, window_s: float = 180.0, spread_deg: float = 20.0) -> None:
+        self.limit = int(limit)
+        self.window_s = float(window_s)
+        self.spread_deg = float(spread_deg)
+        self.turns: list[tuple[float, float]] = []
+
+    def repeated(self, mono: float, world_yaw: float) -> bool:
+        self.turns = [(t, yaw) for t, yaw in self.turns if mono - t <= self.window_s]
+        if self.limit <= 0:
+            return False
+        near = sum(1 for _, yaw in self.turns if abs(yaw - world_yaw) <= self.spread_deg)
+        self.turns.append((mono, float(world_yaw)))
+        return near >= self.limit
 
 
 class MotionPersist:

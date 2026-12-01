@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,8 @@ class Patrol:
         self.index = 0
         self.next_mono = 0.0
         self.listener = None
+        # Optional (from_yaw, pose) -> move seconds, so a long turn is never fast.
+        self.duration_fn = None
 
     def _emit(self, event: dict) -> None:
         listener = self.listener
@@ -37,10 +39,22 @@ class Patrol:
         if self.next_mono != before:
             self._emit({"event": "defer", "at_mono": float(now), "seconds": float(seconds), "next_mono": self.next_mono})
 
-    def due(self, now: float) -> Pose | None:
+    def resume_near(self, now: float, yaw: float | None) -> None:
+        """Continue from the stop closest to `yaw`, right away (after tracking a person)."""
+
+        if self.poses and yaw is not None:
+            start = self.index % len(self.poses)
+            order = [(start + step) % len(self.poses) for step in range(len(self.poses))]
+            self.index = min(order, key=lambda i: abs(self.poses[i].yaw_deg - float(yaw)))
+        self.next_mono = float(now)
+        self._emit({"event": "resume", "at_mono": float(now), "index": self.index, "from_yaw_deg": yaw})
+
+    def due(self, now: float, current_yaw: float | None = None) -> Pose | None:
         if not self.poses or now < self.next_mono:
             return None
         pose = self.poses[self.index % len(self.poses)]
+        if self.duration_fn is not None:
+            pose = replace(pose, duration_s=float(self.duration_fn(current_yaw, pose)))
         taken = self.index
         self.index += 1
         self.next_mono = float(now) + pose.duration_s + pose.hold_s + self.interval_s

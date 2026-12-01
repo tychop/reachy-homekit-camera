@@ -181,16 +181,17 @@ def test_detection_turn_is_absolute_and_wiggles_without_sound(tmp_path, monkeypa
     deadline = time.monotonic() + 2
     while runtime.mover.busy and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert robot.yaw_deg == 35
+    # The world yaw may now leave the old ±35° head clamp: the body follows past 30° of offset.
+    assert robot.yaw_deg == 50
     assert robot.pitch_deg == 15
     assert "antennas" in robot.events
     assert robot.sounds == []
     command = next(item for item in runtime.motion.tail(10) if item["kind"] == "command")
     assert command["method"] == "minjerk"
-    assert command["yaw_deg"] == 35
+    assert command["yaw_deg"] == 50
     assert command["offset_yaw_deg"] == 30
     assert command["current_yaw_deg"] == 20
-    assert command["body_yaw_deg"] is None
+    assert command["body_yaw_deg"] == 50
 
     robot.yaw_deg = 20
     runtime._look(HeadCommand(kind="pose", duration_s=1.2, yaw_deg=-25, pitch_deg=6))

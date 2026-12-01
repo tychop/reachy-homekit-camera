@@ -63,7 +63,7 @@ def test_command_is_logged_and_patrol_behaviour_is_unchanged(tmp_path, monkeypat
     assert robot.sounds == []
     entries = runtime.motion.tail(20)
     command = next(item for item in entries if item["kind"] == "command")
-    assert command["source"] == "patrol"
+    assert command["source"] == "scan"
     assert command["yaw_deg"] == 25
     assert command["pitch_deg"] == 6
     assert command["body_yaw_deg"] is None

@@ -27,6 +27,7 @@ So this app uses HAP-python, with one software H.264 encode (ffmpeg libx264, ult
 - A Reachy Mini Wireless, daemon running, on the same LAN as the iPhone.
 - A home hub (HomePod, Apple TV, or iPad) and iCloud+ for HKSV recordings. Without a hub you still get live view after pairing, but no recording.
 - `ffmpeg` with libx264 on the robot. Without ffmpeg, snapshots, motion, and the switch still work; live view and recording fragments do not.
+- Optional: `onnxruntime` for person detection and tracking (already in the robot's apps venv).
 - Optional: `opencv-python-headless` for real face detection. Detection itself makes no sound.
 
 ## Host names
@@ -54,6 +55,44 @@ curl -X PUT http://127.0.0.1:8000/api/apps/startup-app \
   -H 'Content-Type: application/json' \
   -d '{"startup_app":"reachy_homekit_camera"}'
 ```
+
+The daemon's `startup_app` only fires on wake (an antenna tap), not after a reboot. To start Reachy Guard after boot, add a systemd oneshot that waits for the daemon and starts the app when no app is running:
+
+```ini
+# /etc/systemd/system/reachy-guard-autostart.service
+[Unit]
+Description=Start Reachy Guard app after boot
+After=reachy-mini-daemon.service network-online.target
+Wants=reachy-mini-daemon.service
+
+[Service]
+Type=oneshot
+User=pollen
+ExecStart=/usr/local/bin/reachy-guard-autostart.sh
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+#!/bin/bash
+# /usr/local/bin/reachy-guard-autostart.sh
+APP=reachy_homekit_camera
+for i in $(seq 1 90); do
+  if curl -sf localhost:8000/api/daemon/status | grep -q '"ready":true'; then break; fi
+  sleep 2
+done
+sleep 5
+for i in $(seq 1 5); do
+  status=$(curl -s localhost:8000/api/apps/current-app-status)
+  if [ "$status" != "null" ] && [ -n "$status" ]; then echo "app already running: $status"; exit 0; fi
+  curl -s -X POST localhost:8000/api/apps/start-app/$APP && echo && exit 0
+  sleep 10
+done
+exit 1
+```
+
+Then `sudo chmod +x /usr/local/bin/reachy-guard-autostart.sh && sudo systemctl enable reachy-guard-autostart.service`. The app runs about two minutes after power-on.
 
 The page is at `http://reachy-mini.local:8091`. Logs: `sudo journalctl -u reachy-mini-daemon -f`. The HomeKit switch **Detection** is on by default. Off: no turn toward motion or sound, and no HKSV trigger. Patrol keeps running while guarding is on. Each detection keeps a small JPEG in `~/.local/share/reachy-guard/events/` (the last 50).
 
@@ -94,7 +133,7 @@ The robot wakes when the app starts, even when it is not guarding. Live video is
 
 By default it stays awake for the whole app run (`guard.idle_sleep_s: 0`). Set that to a number of seconds to sleep after that long without guarding. With no camera frame, the page sends a JPEG that says ASLEEP, not a broken icon.
 
-While guarding, a patrol runs (poses in degrees, the same yaw and pitch as `create_head_pose`). A detection then uses one absolute pose: current yaw plus the offset, clamped to head yaw ±35° and pitch −10°…+15°, minimum jerk for about 1 s. Then a short antenna wiggle (±15°, about 1 s, back to neutral, no sound) and, after a pause, the next patrol pose. `look_at_image` and `look_at_world` are no longer used for detection; those added each offset onto the previous pose.
+While guarding and nobody is in view, the head **scans**: a sweep from `scan.yaw_min_deg` to `scan.yaw_max_deg` (default −120°…+120°) and back, in steps of at most `scan.step_deg` (40°), at `scan.speed_deg_s` (30°/s), with a pause of `scan.dwell_s` (3 s) at each stop so motion detection can settle. The pitch cycles through `scan.pitches_deg` (0°, 8°, −4°). The body turns with the head (`scan.body_follow`, at most `scan.body_limit_deg`, 110°), so the camera covers the room and not just the front. A motion or sound turn uses one absolute pose: current yaw plus the offset, clamped to the scan range and pitch −10°…+15°, minimum jerk for about 1 s, then a short antenna wiggle (±15°, about 1 s, no sound). The body only follows a turn when the head would be more than `scan.body_follow_deg` (30°) away from it. `scan.enabled: false` brings back the old fixed `patrol.poses`.
 
 Sound counts only when `speech_detected` stays on for about 1.5 s inside a 2 s window, with a stable direction. The daemon does not report a separate sound level, only that flag. There are 10 s between sound turns, and the direction is ignored while the robot itself is moving. Motion counts only when a local blob persists for a few frames. A bbox larger than about 60% of the frame, or changed pixels spread evenly across the frame, is noise or an exposure change. The mask stays on during and shortly after the robot’s own move.
 
@@ -103,6 +142,17 @@ Only a local motion blob raises the HomeKit motion sensor, and only while Guard 
 A `goto` can come back from the daemon as `time value is out of range [0,1]`. That is a known race at the end of a move (the clock is read twice). The duration we send is always positive, the antenna wiggle waits until the head goto has returned, and that one error counts as a finished move instead of an aborted task.
 
 The measured yaw of −170°…95° in 0.1.5 was real accumulation, not a units bug. With Detection off, measured yaw stayed inside −24°…22°, on the ±25° patrol points, so the Euler reader and the degrees from `create_head_pose` are right. Body yaw is separate (the first joint) and is not added into that head yaw. An Euler wrap would jump yaw only near a pitch of ±90°; the patrol does not do that. `look_at_image` / `look_at_world` started from the current pose, with no clamp and no return, and 35 turns in three minutes walked out of range.
+
+## Person tracking
+
+A person detector (YOLOX-nano, Apache-2.0, about 3.6 MB) runs through onnxruntime on the robot. On first start it is downloaded into the data directory and its SHA-256 is checked; nothing else leaves the robot. The published model has a 416×416 input; the app rewrites it to `person.input_size` (320 by default), which is about twice as fast on the CM4. It analyses still frames only (never while the head moves): every `person.scan_interval_s` (1 s) while scanning and every `person.track_interval_s` (0.5 s) while following someone.
+
+- **Detection event.** The first sighting counts like motion: the HomeKit motion sensor (and so an HKSV recording), a `detection` record with a thumbnail and face recognition, and the antenna wiggle. It is gated the same way: only while guarding (Guard switch or schedule) and with Detection on. Never a sound.
+- **Following.** While the person stays in view, the head turns toward them in small, quiet corrections (`track.gain`, `track.deadzone`, `track.move_s`); the body joins for larger turns. Sounds do not pull the head away from a person.
+- **Lost.** After `track.lost_s` (4 s) without a sighting, the scan resumes from the stop nearest to where the head is. Finding someone again within `track.repeat_s` (60 s) of the last person event resumes following without a new event, so one visit does not become a burst of notifications.
+- **Sound.** A sound that keeps coming from the same direction (`guard.sound_repeat_limit` turns, default 3, within 3 minutes and 20°, such as a TV) stops turning the head while it continues.
+- `GET /api/status` has a `person` block: `enabled`, `running`, `error`, `input`, `inference_ms`, `analysed`, `tracking`, and `box`.
+- `person.enabled: false` turns detection and tracking off.
 
 ## SDK boundary
 

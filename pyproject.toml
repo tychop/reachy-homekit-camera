@@ -1,6 +1,6 @@
 [project]
 name = "reachy-homekit-camera"
-version = "0.1.12"
+version = "0.1.13"
 description = "Reachy Guard: Reachy Mini Wireless as a HomeKit camera with a guard schedule."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,6 +15,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "fastapi", "httpx"]
 faces = ["opencv-python-headless"]
+persons = ["onnxruntime"]
 
 [project.scripts]
 reachy-homekit = "reachy_homekit_camera.cli:main"

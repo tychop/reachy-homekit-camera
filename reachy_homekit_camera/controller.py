@@ -10,6 +10,7 @@ from reachy_homekit_camera.aiming import (
     DETECTION_DWELL_S,
     TURN_S,
     MotionPersist,
+    SoundHabituation,
     SoundTurnGate,
     whole_frame,
 )
@@ -17,6 +18,8 @@ from reachy_homekit_camera.doa import norm_to_pixel, offset_to_yaw_pitch
 from reachy_homekit_camera.guard import Schedule, guard_reason, is_guarding
 from reachy_homekit_camera.motion_mask import MotionMask
 from reachy_homekit_camera.patrol import Patrol, Pose
+from reachy_homekit_camera.scan import ScanConfig, move_duration
+from reachy_homekit_camera.tracking import PersonTracker, TrackConfig
 
 
 @dataclass
@@ -29,6 +32,7 @@ class HeadCommand:
     doa_rad: float | None = None
     u: int | None = None
     v: int | None = None
+    wiggle: bool = False
 
 
 @dataclass
@@ -46,6 +50,10 @@ class Decision:
     head: HeadCommand | None
     notify_why: str = ""
     guard_reason: str | None = None
+    person: bool = False
+    person_acquired: bool = False
+    tracking: bool = False
+    person_box: list[int] | None = None
 
 
 @dataclass
@@ -65,6 +73,11 @@ class GuardSettings:
     poses: list[Pose] | None = None
     yaw_gain_deg: float = 35.0
     pitch_gain_deg: float = 20.0
+    scan: ScanConfig | None = None
+    track: TrackConfig | None = None
+    sound_repeat_limit: int = 3
+    sound_repeat_window_s: float = 180.0
+    sound_repeat_spread_deg: float = 20.0
 
     def threshold(self) -> float:
         """Higher sensitivity means a lower threshold on the mean absolute difference."""
@@ -84,6 +97,7 @@ def _notify(
     sound: bool,
     covers_frame: bool,
     unstable: bool,
+    person: bool = False,
 ) -> tuple[bool, str]:
     """HomeKit motion only for a local blob, and only while guarding.
 
@@ -96,6 +110,9 @@ def _notify(
         return False, "not guarding"
     if not detection_enabled:
         return False, "detection off"
+    # Person sightings only come from frames taken after the head stopped, so no mask check.
+    if person:
+        return True, "person"
     if masked and (visual_ready or sound or covers_frame or unstable):
         return False, "own movement"
     if visual_ready:
@@ -122,7 +139,9 @@ def _detector_why(decision: Decision) -> str:
     if head.kind == "pixel":
         return "image centroid outside the dead zone"
     if head.kind == "pose":
-        return "patrol waypoint"
+        return "scan stop"
+    if head.kind == "track":
+        return "following a person"
     return head.kind
 
 
@@ -131,10 +150,18 @@ class GuardController:
         self.settings = settings
         self.mask = MotionMask(settings.mask_tail_s)
         self.patrol = Patrol(settings.poses or [], settings.patrol_interval_s)
+        if settings.scan is not None:
+            scan = settings.scan
+            self.patrol.duration_fn = lambda yaw, pose: move_duration(yaw, pose.yaw_deg, scan, pose.duration_s)
+        self.tracker = PersonTracker(settings.track or TrackConfig(enabled=False))
+        self.sound_habit = SoundHabituation(
+            settings.sound_repeat_limit, settings.sound_repeat_window_s, settings.sound_repeat_spread_deg
+        )
         self.switch_on = False
         self.detection_enabled = True
         self.was_guarding = False
         self.motion_until = 0.0
+        self.person_event_mono = -1e9
         self.sound_gate = SoundTurnGate()
         self.motion_persist = MotionPersist()
 
@@ -166,6 +193,9 @@ class GuardController:
         bbox: list[int] | None = None,
         region: str | None = None,
         uniform: bool = False,
+        person=None,
+        person_analysed_mono: float = -1.0,
+        head_yaw: float | None = None,
     ) -> Decision:
         settings = self.settings
         schedule_open = settings.schedule.allows(now)
@@ -179,8 +209,20 @@ class GuardController:
             self.mask.begin_movement(mono, settings.wake_mask_s)
             self.patrol.defer(mono, settings.patrol_interval_s)
 
+        settled_mono = self.mask.blocked_until
         masked = self.mask.active(mono)
         act = self.detection_enabled
+        track_on = bool(self.settings.track and self.settings.track.enabled)
+        fresh = None
+        acquired = lost = False
+        if guarding and act and track_on:
+            fresh, acquired, lost = self.tracker.update(mono, person, person_analysed_mono, settled_mono)
+        else:
+            self.tracker.reset()
+        tracking = self.tracker.tracking(mono)
+        person_visible = self.tracker.visible(mono)
+        if lost:
+            self.patrol.resume_near(mono, head_yaw)
         above = motion_score is not None and motion_score >= settings.threshold()
         covers_frame = whole_frame(bbox, frame_w, frame_h) or uniform
         localized = above and cx is not None and not covers_frame
@@ -191,6 +233,14 @@ class GuardController:
             sound_offset = self.sound_gate.consider(mono, speech_flag, doa_rad, moving=masked or not guarding)
         else:
             self.sound_gate.samples.clear()
+        habituated = False
+        if sound_offset is not None and tracking:
+            # Do not look away from a person because of a sound.
+            sound_offset = None
+        if sound_offset is not None and head_yaw is not None:
+            if self.sound_habit.repeated(mono, head_yaw + sound_offset):
+                habituated = True
+                sound_offset = None
         if not act:
             self.motion_until = 0.0
         notify, notify_why = _notify(
@@ -203,15 +253,22 @@ class GuardController:
             sound=sound_offset is not None,
             covers_frame=bool(covers_frame and above),
             unstable=bool(above and not visual_ready and not covers_frame),
+            person=person_visible,
         )
         # Sound turns the head, but never raises a HomeKit or detection event.
         rising = False
         if not notify:
             if not guarding or not act:
                 self.motion_until = 0.0
-        elif mono >= self.motion_until:
-            rising = True
-            self.motion_until = mono + settings.motion_hold_s
+        elif mono >= self.motion_until and (notify_why != "person" or acquired):
+            # A person raises one event when first seen, not one per hold period while tracked,
+            # and not again when the same person is found back within track.repeat_s.
+            repeat_s = settings.track.repeat_s if settings.track else 0.0
+            if notify_why != "person" or mono - self.person_event_mono >= repeat_s:
+                rising = True
+                self.motion_until = mono + settings.motion_hold_s
+                if notify_why == "person":
+                    self.person_event_mono = mono
         latched = notify or (guarding and act and mono < self.motion_until)
 
         head: HeadCommand | None = None
@@ -225,12 +282,20 @@ class GuardController:
                 doa_rad=doa_rad,
                 frame_w=frame_w,
                 frame_h=frame_h,
+                fresh=fresh,
+                acquired=acquired,
+                tracking=tracking,
+                head_yaw=head_yaw,
             )
             if head is not None:
                 if head.kind == "sound":
                     self.sound_gate.note_turn(mono)
-                extra = 0.0 if head.kind == "pose" else ANTENNA_S
-                dwell = 0.0 if head.kind == "pose" else DETECTION_DWELL_S
+                if head.kind == "track":
+                    extra = ANTENNA_S if head.wiggle else 0.0
+                    dwell = 0.0
+                else:
+                    extra = 0.0 if head.kind == "pose" else ANTENNA_S
+                    dwell = 0.0 if head.kind == "pose" else DETECTION_DWELL_S
                 self.mask.begin_movement(mono, head.duration_s + extra)
                 self.patrol.defer(mono, head.duration_s + extra + dwell)
 
@@ -248,6 +313,10 @@ class GuardController:
             head=head,
             notify_why=notify_why,
             guard_reason=reason,
+            person=person_visible and notify,
+            person_acquired=acquired,
+            tracking=tracking,
+            person_box=None if fresh is None else fresh.box.as_list(),
         )
         why = _detector_why(decision)
         if not self.detection_enabled and (above or speech_flag):
@@ -256,6 +325,10 @@ class GuardController:
             why = "motion across the whole frame"
         elif above and not visual_ready and act:
             why = "motion not stable yet"
+        elif habituated:
+            why = "repeated sound from the same direction"
+        elif tracking and decision.head is None:
+            why = "following a person: centered or waiting for a still frame"
         elif speech_flag and sound_offset is None and act and not masked:
             why = "sound too short or unstable"
         self._trace_detector(
@@ -271,6 +344,10 @@ class GuardController:
             why=why,
             notify_why=notify_why,
             notify=notify,
+            person=None if fresh is None else {"box": fresh.box.as_list(), "score": round(fresh.box.score, 3),
+                                                "cx": round(fresh.cx, 3), "cy": round(fresh.cy, 3)},
+            tracking=tracking,
+            lost=lost,
         )
         return decision
 
@@ -281,7 +358,14 @@ class GuardController:
         head = decision.head
         if head is None and not decision.guarding and not decision.motion_rising and not decision.suppressed:
             return
-        if head is None and decision.guarding and fields.get("motion_score") is None and not decision.masked:
+        if (
+            head is None
+            and decision.guarding
+            and fields.get("motion_score") is None
+            and not decision.masked
+            and fields.get("person") is None
+            and not fields.get("lost")
+        ):
             return
         try:
             tracer(
@@ -307,6 +391,9 @@ class GuardController:
                     "why": fields.get("why"),
                     "notify": fields.get("notify"),
                     "notify_why": fields.get("notify_why"),
+                    "person": fields.get("person"),
+                    "tracking": fields.get("tracking"),
+                    "person_lost": fields.get("lost"),
                 }
             )
         except Exception:  # noqa: BLE001
@@ -323,8 +410,28 @@ class GuardController:
         doa_rad: float | None,
         frame_w: int,
         frame_h: int,
+        fresh=None,
+        acquired: bool = False,
+        tracking: bool = False,
+        head_yaw: float | None = None,
     ) -> HeadCommand | None:
         settings = self.settings
+        if tracking:
+            track = settings.track or TrackConfig()
+            if fresh is None:
+                return None
+            if acquired or abs(fresh.cx) >= track.deadzone or abs(fresh.cy) >= track.deadzone:
+                yaw, pitch = offset_to_yaw_pitch(
+                    fresh.cx * track.gain, fresh.cy * track.gain, settings.yaw_gain_deg, settings.pitch_gain_deg
+                )
+                return HeadCommand(
+                    kind="track",
+                    duration_s=track.move_s,
+                    yaw_deg=yaw,
+                    pitch_deg=pitch,
+                    wiggle=acquired,
+                )
+            return None
         if sound_offset is not None:
             yaw = sound_offset if abs(sound_offset) >= settings.doa_deadzone_deg else 0.0
             return HeadCommand(
@@ -348,7 +455,7 @@ class GuardController:
                     u=u,
                     v=v,
                 )
-        pose = self.patrol.due(mono)
+        pose = self.patrol.due(mono, head_yaw)
         if pose is None:
             return None
         return HeadCommand(

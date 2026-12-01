@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from reachy_homekit_camera.aiming import TURN_S, absolute_look
+from reachy_homekit_camera.aiming import PITCH_MAX_DEG, PITCH_MIN_DEG, TURN_S, absolute_look
 from reachy_homekit_camera.audio import AacCapture, ffmpeg_available as audio_available
 from reachy_homekit_camera.config import AppConfig
 from reachy_homekit_camera.controller import GuardController, GuardSettings
@@ -19,7 +19,10 @@ from reachy_homekit_camera.guard import is_guarding
 from reachy_homekit_camera.homekit import make_driver, setup_uri
 from reachy_homekit_camera.motion_detect import measure, prepare
 from reachy_homekit_camera.motionlog import MotionLog
+from reachy_homekit_camera.persons import PersonWatcher
 from reachy_homekit_camera.pipeline import Pipeline
+from reachy_homekit_camera.scan import scan_poses
+from reachy_homekit_camera.tracking import split_yaw
 from reachy_homekit_camera.robot import MockRobot, MoveGate
 from reachy_homekit_camera.statefile import SwitchState
 
@@ -27,6 +30,7 @@ log = logging.getLogger("reachy_guard")
 
 
 def settings_from(config: AppConfig) -> GuardSettings:
+    scanning = config.scan.enabled
     return GuardSettings(
         schedule=config.schedule,
         mask_tail_s=config.guard.mask_tail_s,
@@ -39,8 +43,11 @@ def settings_from(config: AppConfig) -> GuardSettings:
         doa_deadzone_deg=config.guard.doa_deadzone_deg,
         motion_deadzone=config.guard.motion_deadzone,
         wake_mask_s=config.guard.wake_mask_s,
-        patrol_interval_s=config.patrol.interval_s,
-        poses=list(config.patrol.poses),
+        patrol_interval_s=0.0 if scanning else config.patrol.interval_s,
+        poses=scan_poses(config.scan) if scanning else list(config.patrol.poses),
+        scan=config.scan if scanning else None,
+        track=config.track if config.person.enabled else None,
+        sound_repeat_limit=config.guard.sound_repeat_limit,
         yaw_gain_deg=config.guard.yaw_gain_deg,
         pitch_gain_deg=config.guard.pitch_gain_deg,
     )
@@ -91,6 +98,20 @@ class Runtime:
         self._asleep = False
         self._sample_thread: threading.Thread | None = None
         self.motion = MotionLog(config.data_dir() / "motion.jsonl")
+        self._pose: dict | None = None
+        self._pose_mono = 0.0
+        self._person_frame = None
+        self.persons: PersonWatcher | None = None
+        if config.person.enabled and not isinstance(robot, MockRobot):
+            self.persons = PersonWatcher(
+                lambda: self._person_frame,
+                config.data_dir(),
+                pace=self._person_pace,
+                size=config.person.input_size,
+                threads=config.person.threads,
+                score_threshold=config.person.score,
+                min_height_fraction=config.person.min_height,
+            )
         self.controller.trace = self._trace_detector
         self.controller.patrol.listener = self._trace_patrol
         setattr(self.robot, "motion_trace", self._motion_trace)
@@ -135,6 +156,8 @@ class Runtime:
 
         if self.audio is not None:
             self.audio.start()
+        if self.persons is not None:
+            self.persons.start()
         self._idle_since = None
         self._asleep = False
         self.controller.prime(True)
@@ -187,6 +210,8 @@ class Runtime:
         self.stop.set()
         if self.audio is not None:
             self.audio.stop()
+        if self.persons is not None:
+            self.persons.stop()
         self.encoder.stop()
         self.pipeline.close()
         if self._thread is not None:
@@ -238,6 +263,12 @@ class Runtime:
                 "running": bool(self.audio and self.audio.running and not self.audio.error),
                 "error": self.audio.error if self.audio else "",
             },
+            "person": {
+                "enabled": self.persons is not None,
+                **(self.persons.status() if self.persons is not None else {}),
+                "tracking": bool(view.get("tracking")),
+                "box": view.get("person_box"),
+            },
             "homekit": {
                 "pin": None if paired else pin,
                 "uri": None if paired else uri,
@@ -285,6 +316,7 @@ class Runtime:
             if raw is not None:
                 frame = scale_bgr(raw, self.config.camera.width, self.config.camera.height)
                 self.latest_frame = frame
+                self._person_frame = (frame, mono)
                 self.latest_jpeg = bgr_to_jpeg(frame)
                 gray = prepare(frame)
                 view = measure(
@@ -310,6 +342,8 @@ class Runtime:
         angle = None
         if doa is not None:
             angle, speech = doa
+        sighting, analysed = self.persons.latest() if self.persons is not None else (None, -1.0)
+        head_yaw = self._cached_angles()[0] if want_video else None
         decision = self.controller.tick(
             now,
             mono,
@@ -323,6 +357,9 @@ class Runtime:
             bbox=bbox,
             region=region,
             uniform=uniform,
+            person=sighting,
+            person_analysed_mono=analysed,
+            head_yaw=head_yaw,
         )
         if want_video and self._asleep:
             self._asleep = False
@@ -343,11 +380,14 @@ class Runtime:
         if self.camera is not None and decision.motion_latched != self._motion_published:
             self._motion_published = decision.motion_latched
             self.camera.publish_motion(decision.motion_latched)
-        if decision.motion_rising and decision.visual:
-            thumb = self._save_event_jpeg(frame, bbox) if frame is not None else None
+        if decision.motion_rising and (decision.visual or decision.person):
+            box = decision.person_box if decision.person else bbox
+            thumb = self._save_event_jpeg(frame, box) if frame is not None else None
             self.motion.note(
                 {
                     "kind": "detection",
+                    "trigger": "person" if decision.person else "motion",
+                    "person_box": decision.person_box,
                     "motion_score": score,
                     "cx": cx,
                     "cy": cy,
@@ -356,7 +396,11 @@ class Runtime:
                     "thumbnail": thumb,
                     "notify_why": decision.notify_why,
                 },
-                f"detection score={score} region={region} bbox={bbox} image={thumb}",
+                (
+                    f"detection person box={decision.person_box} image={thumb}"
+                    if decision.person
+                    else f"detection score={score} region={region} bbox={bbox} image={thumb}"
+                ),
             )
             self._alert(mono, frame, decision)
         with self._lock:
@@ -367,6 +411,8 @@ class Runtime:
                 "motion": decision.motion_latched,
                 "suppressed": decision.suppressed,
                 "masked": decision.masked,
+                "tracking": decision.tracking,
+                "person_box": decision.person_box or self.decision_view.get("person_box") if decision.tracking else None,
             }
 
     def _save_event_jpeg(self, frame, bbox: list[int] | None) -> str | None:
@@ -407,6 +453,8 @@ class Runtime:
                 self.motion.write({"kind": "exception", "source": "pose-sample", "error": f"{type(exc).__name__}: {exc}"})
                 continue
             if sample:
+                self._pose = sample
+                self._pose_mono = time.monotonic()
                 self.motion.write({"kind": "pose", **sample})
 
     def _trace_detector(self, record: dict) -> None:
@@ -433,17 +481,36 @@ class Runtime:
     def _motion_trace(self, record: dict, summary: str | None = None) -> None:
         self.motion.note(record, summary)
 
+    def _person_pace(self) -> float | None:
+        """Seconds between person checks, or None to skip (moving, asleep, or not guarding)."""
+
+        view = self.decision_view
+        if self._asleep or not view.get("guarding") or not self.detection_on:
+            return None
+        if self.mover.busy or self.controller.mask.active(time.monotonic()):
+            return None
+        person = self.config.person
+        return person.track_interval_s if view.get("tracking") else person.scan_interval_s
+
     def _look(self, head) -> None:
-        source = {"pose": "patrol", "pixel": "detector", "sound": "sound-turn"}.get(head.kind, head.kind)
-        current_yaw, current_pitch = self._current_angles()
+        source = {"pose": "scan", "pixel": "detector", "sound": "sound-turn", "track": "track"}.get(
+            head.kind, head.kind
+        )
+        current_yaw, current_pitch, current_body = self._current_angles(with_body=True)
+        scan = self.config.scan
         if head.kind == "pose":
             yaw, pitch = head.yaw_deg, head.pitch_deg
             offset_yaw = None
+            body = head.body_yaw_deg
         else:
-            yaw, pitch = absolute_look(current_yaw, current_pitch, head.yaw_deg, head.pitch_deg)
+            low, high = sorted((scan.yaw_min_deg, scan.yaw_max_deg)) if scan.enabled else (-35.0, 35.0)
+            yaw, pitch = absolute_look(current_yaw, current_pitch, head.yaw_deg, head.pitch_deg, low, high)
+            pitch = max(PITCH_MIN_DEG, min(PITCH_MAX_DEG, pitch))
             offset_yaw = head.yaw_deg
-        body = None if head.kind != "pose" else head.body_yaw_deg
-        antennas = None if head.kind == "pose" else [15.0, -15.0]
+            body = split_yaw(yaw, current_body, scan)[1] if scan.enabled else None
+        wiggle = head.kind in {"sound", "pixel"} or head.wiggle
+        antennas = [15.0, -15.0] if wiggle else None
+        duration = TURN_S if head.kind in {"sound", "pixel"} else head.duration_s
         self.motion.note(
             {
                 "kind": "command",
@@ -455,7 +522,7 @@ class Runtime:
                 "current_yaw_deg": current_yaw,
                 "body_yaw_deg": body,
                 "antennas_deg": antennas,
-                "duration_s": TURN_S if head.kind != "pose" else head.duration_s,
+                "duration_s": duration,
                 "method": "minjerk",
                 "doa_rad": head.doa_rad,
                 "pixel_u": head.u,
@@ -463,14 +530,13 @@ class Runtime:
             },
             (
                 f"command {source} yaw={yaw:.1f} pitch={pitch:.1f} "
-                f"body={body} duur={head.duration_s:.2f}s minjerk"
+                f"body={'keep' if body is None else f'{body:.1f}'} "
+                f"duration={duration:.2f}s minjerk"
             ),
         )
-        duration = head.duration_s
-        wiggle = head.kind != "pose"
 
         def run() -> None:
-            self.robot.goto_pose(yaw, pitch, body, duration if not wiggle else TURN_S)
+            self.robot.goto_pose(yaw, pitch, body, duration)
             if wiggle:
                 # The previous goto_target has to be finished. Starting the next
                 # one immediately makes the daemon overlap two tasks.
@@ -479,19 +545,27 @@ class Runtime:
 
         self.mover.submit(run)
 
-    def _current_angles(self) -> tuple[float, float]:
+    def _cached_angles(self) -> tuple[float | None, float | None, float | None]:
+        """The 5 Hz pose sample, when it is recent. No extra SDK call in the camera loop."""
+
+        sample = self._pose
+        if not sample or time.monotonic() - self._pose_mono > 1.0:
+            return None, None, None
+        return tuple(  # type: ignore[return-value]
+            float(sample[key]) if isinstance(sample.get(key), (int, float)) else None
+            for key in ("yaw_deg", "pitch_deg", "body_yaw_deg")
+        )
+
+    def _current_angles(self, with_body: bool = False):
         try:
             sample = self.robot.sample_pose()
         except Exception:  # noqa: BLE001
-            return 0.0, 0.0
-        if not sample:
-            return 0.0, 0.0
-        yaw = sample.get("yaw_deg")
-        pitch = sample.get("pitch_deg")
-        return (
-            float(yaw) if isinstance(yaw, (int, float)) else 0.0,
-            float(pitch) if isinstance(pitch, (int, float)) else 0.0,
-        )
+            sample = None
+        values = []
+        for key in ("yaw_deg", "pitch_deg", "body_yaw_deg"):
+            value = (sample or {}).get(key)
+            values.append(float(value) if isinstance(value, (int, float)) else (None if key == "body_yaw_deg" else 0.0))
+        return tuple(values) if with_body else (values[0], values[1])
 
     def _alert(self, mono: float, frame, decision) -> None:
         hit = FaceHit(None, False, 0.0)
@@ -502,7 +576,7 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 log.exception("Face recognition failed")
         self.face = hit
-        kind = "sound" if decision.speech and not decision.visual else "motion"
+        kind = "person" if decision.person else ("sound" if decision.speech and not decision.visual else "motion")
         self.last_event = {
             "at": datetime.now(ZoneInfo(self.config.schedule.timezone)).isoformat(timespec="seconds"),
             "kind": kind,

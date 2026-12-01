@@ -20,6 +20,8 @@ from reachy_homekit_camera.legacy import (
     previous_unknown_text,
 )
 from reachy_homekit_camera.patrol import Pose
+from reachy_homekit_camera.scan import ScanConfig
+from reachy_homekit_camera.tracking import TrackConfig
 
 CONFIG_ENV = "REACHY_GUARD_CONFIG"
 
@@ -78,6 +80,7 @@ class GuardConfig:
     motion_deadzone: float = 0.18
     wake_mask_s: float = 4.0
     sound_triggers_motion: bool = True
+    sound_repeat_limit: int = 3
     yaw_gain_deg: float = 35.0
     pitch_gain_deg: float = 20.0
 
@@ -86,6 +89,17 @@ class GuardConfig:
 class PatrolConfig:
     interval_s: float = 20.0
     poses: list[Pose] = field(default_factory=list)
+
+
+@dataclass
+class PersonConfig:
+    enabled: bool = True
+    input_size: int = 320
+    threads: int = 1
+    score: float = 0.45
+    min_height: float = 0.12
+    track_interval_s: float = 0.5
+    scan_interval_s: float = 1.0
 
 
 @dataclass
@@ -116,6 +130,9 @@ class AppConfig:
     schedule: Schedule = field(default_factory=lambda: _empty_schedule("Europe/Amsterdam"))
     schedule_edited: bool = False
     patrol: PatrolConfig = field(default_factory=PatrolConfig)
+    scan: ScanConfig = field(default_factory=ScanConfig)
+    person: PersonConfig = field(default_factory=PersonConfig)
+    track: TrackConfig = field(default_factory=TrackConfig)
     faces: FaceConfig = field(default_factory=FaceConfig)
     web: WebConfig = field(default_factory=WebConfig)
     alert: AlertConfig = field(default_factory=AlertConfig)
@@ -177,6 +194,9 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
     camera = raw.get("camera") or {}
     guard = raw.get("guard") or {}
     patrol = raw.get("patrol") or {}
+    scan = raw.get("scan") or {}
+    person = raw.get("person") or {}
+    track = raw.get("track") or {}
     faces = raw.get("faces") or {}
     web = raw.get("web") or {}
     alert = raw.get("alert") or {}
@@ -240,12 +260,32 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             motion_deadzone=float(guard.get("motion_deadzone") if guard.get("motion_deadzone") is not None else 0.18),
             wake_mask_s=float(guard.get("wake_mask_s") or 4),
             sound_triggers_motion=bool(guard.get("sound_triggers_motion", True)),
+            sound_repeat_limit=max(0, int(guard.get("sound_repeat_limit", 3))),
             yaw_gain_deg=float(guard.get("yaw_gain_deg") or 35),
             pitch_gain_deg=float(guard.get("pitch_gain_deg") or 20),
         ),
         schedule=schedule,
         schedule_edited=edited,
         patrol=PatrolConfig(interval_s=float(patrol.get("interval_s") if patrol.get("interval_s") is not None else 20), poses=poses),
+        scan=_scan(scan),
+        person=PersonConfig(
+            enabled=bool(person.get("enabled", True)),
+            input_size=_size(person.get("input_size", 320)),
+            threads=max(1, min(4, int(person.get("threads") or 1))),
+            score=_num(person, "score", 0.45),
+            min_height=_num(person, "min_height", 0.12),
+            track_interval_s=max(0.2, _num(person, "track_interval_s", 0.5)),
+            scan_interval_s=max(0.2, _num(person, "scan_interval_s", 1.0)),
+        ),
+        track=TrackConfig(
+            enabled=bool(track.get("enabled", True)),
+            lost_s=max(0.5, _num(track, "lost_s", 4.0)),
+            deadzone=min(0.9, max(0.0, _num(track, "deadzone", 0.12))),
+            gain=min(1.5, max(0.1, _num(track, "gain", 0.7))),
+            move_s=max(0.3, _num(track, "move_s", 0.7)),
+            visible_s=max(0.5, _num(track, "visible_s", 1.5)),
+            repeat_s=max(0.0, _num(track, "repeat_s", 60.0)),
+        ),
         faces=FaceConfig(
             threshold=float(faces.get("threshold") if faces.get("threshold") is not None else 0.82),
             max_samples=int(faces.get("max_samples") or 5),
@@ -257,6 +297,47 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             known_text=_display_name(alert.get("known_text"), "{name} was seen", previous_known_text()),
         ),
         config_path=path,
+    )
+
+
+def _num(raw: dict, key: str, default: float) -> float:
+    value = raw.get(key)
+    try:
+        return float(default if value is None else value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"Invalid number for {key}: {value}") from exc
+
+
+def _size(value) -> int:
+    try:
+        size = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"Invalid person.input_size: {value}") from exc
+    if size % 32 or not 160 <= size <= 416:
+        raise ConfigError("person.input_size must be a multiple of 32 between 160 and 416")
+    return size
+
+
+def _scan(raw: dict) -> ScanConfig:
+    """The sweep. Yaw is clamped to ±150° and the body to ±150° (the SDK allows ±160°)."""
+
+    pitches = raw.get("pitches_deg")
+    try:
+        pitch_list = tuple(max(-10.0, min(15.0, float(p))) for p in pitches) if pitches else (0.0, 8.0, -4.0)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"Invalid scan.pitches_deg: {pitches}") from exc
+    return ScanConfig(
+        enabled=bool(raw.get("enabled", True)),
+        yaw_min_deg=max(-150.0, min(150.0, _num(raw, "yaw_min_deg", -120.0))),
+        yaw_max_deg=max(-150.0, min(150.0, _num(raw, "yaw_max_deg", 120.0))),
+        step_deg=max(5.0, _num(raw, "step_deg", 40.0)),
+        pitches_deg=pitch_list,
+        speed_deg_s=max(5.0, min(90.0, _num(raw, "speed_deg_s", 30.0))),
+        dwell_s=max(0.5, _num(raw, "dwell_s", 3.0)),
+        min_move_s=max(0.3, _num(raw, "min_move_s", 0.8)),
+        body_follow=bool(raw.get("body_follow", True)),
+        body_limit_deg=max(0.0, min(150.0, _num(raw, "body_limit_deg", 110.0))),
+        body_follow_deg=max(5.0, min(60.0, _num(raw, "body_follow_deg", 30.0))),
     )
 
 
@@ -351,6 +432,7 @@ def to_dict(config: AppConfig) -> dict:
             "motion_deadzone": config.guard.motion_deadzone,
             "wake_mask_s": config.guard.wake_mask_s,
             "sound_triggers_motion": config.guard.sound_triggers_motion,
+            "sound_repeat_limit": config.guard.sound_repeat_limit,
             "yaw_gain_deg": config.guard.yaw_gain_deg,
             "pitch_gain_deg": config.guard.pitch_gain_deg,
         },
@@ -371,6 +453,37 @@ def to_dict(config: AppConfig) -> dict:
             "sensitivity": config.camera.sensitivity,
             "audio": config.camera.audio,
             "audio_device": config.camera.audio_device,
+        },
+        "scan": {
+            "enabled": config.scan.enabled,
+            "yaw_min_deg": config.scan.yaw_min_deg,
+            "yaw_max_deg": config.scan.yaw_max_deg,
+            "step_deg": config.scan.step_deg,
+            "pitches_deg": list(config.scan.pitches_deg),
+            "speed_deg_s": config.scan.speed_deg_s,
+            "dwell_s": config.scan.dwell_s,
+            "min_move_s": config.scan.min_move_s,
+            "body_follow": config.scan.body_follow,
+            "body_limit_deg": config.scan.body_limit_deg,
+            "body_follow_deg": config.scan.body_follow_deg,
+        },
+        "person": {
+            "enabled": config.person.enabled,
+            "input_size": config.person.input_size,
+            "threads": config.person.threads,
+            "score": config.person.score,
+            "min_height": config.person.min_height,
+            "track_interval_s": config.person.track_interval_s,
+            "scan_interval_s": config.person.scan_interval_s,
+        },
+        "track": {
+            "enabled": config.track.enabled,
+            "lost_s": config.track.lost_s,
+            "deadzone": config.track.deadzone,
+            "gain": config.track.gain,
+            "move_s": config.track.move_s,
+            "visible_s": config.track.visible_s,
+            "repeat_s": config.track.repeat_s,
         },
         "faces": {"threshold": config.faces.threshold, "max_samples": config.faces.max_samples},
         "web": {"host": config.web.host, "port": config.web.port},
