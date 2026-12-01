@@ -1,0 +1,332 @@
+"""Loop that keeps the schedule, switch, camera, head, and HomeKit together."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from reachy_homekit_camera.audio import speak_to_wav, write_chirp
+from reachy_homekit_camera.config import AppConfig
+from reachy_homekit_camera.controller import GuardController, GuardSettings
+from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_available
+from reachy_homekit_camera.faces import FaceEncoder, FaceHit, Gallery
+from reachy_homekit_camera.frames import bgr_to_jpeg, scale_bgr, sleep_jpeg
+from reachy_homekit_camera.homekit import make_driver, setup_uri
+from reachy_homekit_camera.motion_detect import compare, prepare
+from reachy_homekit_camera.pipeline import Pipeline
+from reachy_homekit_camera.robot import MockRobot, MoveGate
+from reachy_homekit_camera.statefile import SwitchState
+
+log = logging.getLogger("reachy_guard")
+
+
+def settings_from(config: AppConfig) -> GuardSettings:
+    return GuardSettings(
+        schedule=config.schedule,
+        mask_tail_s=config.guard.mask_tail_s,
+        motion_hold_s=config.guard.motion_hold_s,
+        sensitivity=config.camera.sensitivity,
+        sound_triggers_motion=config.guard.sound_triggers_motion,
+        head_yaw_limit_deg=config.guard.head_yaw_limit_deg,
+        body_yaw_limit_deg=config.guard.body_yaw_limit_deg,
+        look_duration_s=config.guard.look_duration_s,
+        doa_deadzone_deg=config.guard.doa_deadzone_deg,
+        motion_deadzone=config.guard.motion_deadzone,
+        wake_mask_s=config.guard.wake_mask_s,
+        patrol_interval_s=config.patrol.interval_s,
+        poses=list(config.patrol.poses),
+        yaw_gain_deg=config.guard.yaw_gain_deg,
+        pitch_gain_deg=config.guard.pitch_gain_deg,
+    )
+
+
+class Runtime:
+    def __init__(self, config: AppConfig, robot, stop_event: threading.Event, advertise_ip: str) -> None:
+        self.config = config
+        self.robot = robot
+        self.stop = stop_event
+        self.advertise_ip = advertise_ip
+        self.controller = GuardController(settings_from(config))
+        camera = config.camera
+        self.pipeline = Pipeline(camera.fps, camera.prebuffer_s, camera.fragment_s, camera.width, camera.height)
+        self.encoder = H264Encoder(
+            self.pipeline, camera.width, camera.height, camera.fps, camera.bitrate_kbps, camera.gop_frames
+        )
+        self.rtp = RtpSender(camera.fps)
+        self.gallery = Gallery(config.data_dir() / "faces.json", config.faces.threshold, config.faces.max_samples)
+        self.face_encoder = FaceEncoder()
+        self._sleep_jpeg = sleep_jpeg(camera.width, camera.height)
+        self.latest_jpeg = self._sleep_jpeg
+        self.latest_frame = None
+        self._prev = None
+        self._motion_published = False
+        self._lock = threading.Lock()
+        self._enroll_until = 0.0
+        self._last_alert = -1e9
+        self.face = FaceHit(None, False, 0.0)
+        self.last_event: dict | None = None
+        self.decision_view: dict = {}
+        self.switch_state = SwitchState(config.data_dir() / "switch.json")
+        self.switch_on = self.switch_state.load()
+        self.controller.set_switch(self.switch_on)
+        self.mover = MoveGate()
+        self._chirp = write_chirp(config.data_dir() / "chirp.wav")
+        self.driver = None
+        self.camera = None
+        self.homekit_root = None
+        self.homekit_error = ""
+        self._thread: threading.Thread | None = None
+
+    @property
+    def mock(self) -> bool:
+        return isinstance(self.robot, MockRobot)
+
+    def set_switch(self, on: bool) -> None:
+        self.switch_on = bool(on)
+        self.controller.set_switch(self.switch_on)
+        self.switch_state.save(self.switch_on)
+
+    def wake_for_enroll(self) -> None:
+        self._enroll_until = time.monotonic() + self.config.guard.enroll_wake_s
+        self.mover.submit(self.robot.wake)
+
+    def enroll_current(self, name: str) -> str:
+        frame = self.latest_frame
+        if frame is None:
+            raise RuntimeError("No picture. Turn Guard on or wake the robot.")
+        embedding = self.face_encoder.embed(frame)
+        if not embedding:
+            raise RuntimeError("No face in the picture.")
+        person = self.gallery.enroll(name, embedding)
+        return person.id
+
+    def start_background(self) -> None:
+        try:
+            awake = self.robot.is_awake()
+        except Exception:  # noqa: BLE001
+            log.exception("Wakker-status onbekend")
+            awake = None
+        self.controller.prime(awake)
+        self._thread = threading.Thread(target=self._loop, name="reachy-guard", daemon=True)
+        self._thread.start()
+
+    def run_homekit(self) -> None:
+        try:
+            driver, camera, _switch = make_driver(self)
+            self.camera = camera
+            root = self.homekit_root
+            pin = driver.state.pincode
+            self.homekit_error = ""
+            log.info("HomeKit-code %s", pin.decode() if isinstance(pin, bytes) else pin)
+            if root is not None:
+                try:
+                    log.info("Setup-URI %s", setup_uri(root))
+                except Exception:  # noqa: BLE001
+                    log.exception("Setup-URI mislukt, HomeKit start toch")
+            driver.start()
+        except Exception as exc:  # noqa: BLE001
+            self.homekit_error = str(exc)
+            log.exception("HomeKit did not start")
+            self.stop.wait()
+
+    def close(self) -> None:
+        self.stop.set()
+        self.encoder.stop()
+        self.pipeline.close()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+
+    def status(self) -> dict:
+        with self._lock:
+            view = dict(self.decision_view)
+            face = self.face
+            event = self.last_event
+        pin = None
+        uri = None
+        paired = False
+        if self.driver is not None:
+            raw = self.driver.state.pincode
+            pin = raw.decode() if isinstance(raw, bytes) else str(raw)
+            paired = bool(self.driver.state.paired)
+            if self.homekit_root is not None:
+                try:
+                    uri = setup_uri(self.homekit_root)
+                except Exception:  # noqa: BLE001
+                    uri = None
+        return {
+            "ready": True,
+            "mock": self.mock,
+            "guarding": view.get("guarding", False),
+            "switch": self.switch_on,
+            "schedule_open": view.get("schedule_open", False),
+            "motion": view.get("motion", False),
+            "suppressed": view.get("suppressed", False),
+            "masked": view.get("masked", False),
+            "face": {"name": face.name, "known": face.known, "score": round(face.score, 3)},
+            "last_event": event,
+            "faces": self.gallery.public_list(),
+            "detector": self.face_encoder.detector,
+            "encoder": {"running": self.encoder.running, "ffmpeg": ffmpeg_available()},
+            "homekit": {
+                "pin": None if paired else pin,
+                "uri": None if paired else uri,
+                "paired": paired,
+                "port": self.config.homekit.port,
+                "error": self.homekit_error,
+                "bridge": self.config.homekit.bridge,
+            },
+            "advertise_ip": self.advertise_ip,
+            "sensitivity": self.config.camera.sensitivity,
+            "schedule": _schedule_public(self.config),
+            "timezone": self.config.schedule.timezone,
+            "web_port": self.config.web.port,
+        }
+
+    def _loop(self) -> None:
+        period = 1.0 / max(1, self.config.camera.fps)
+        while not self.stop.is_set():
+            started = time.monotonic()
+            try:
+                self._tick(started)
+            except Exception:  # noqa: BLE001
+                log.exception("Tick faalde")
+            remaining = period - (time.monotonic() - started)
+            if remaining > 0:
+                self.stop.wait(remaining)
+
+    def _tick(self, mono: float) -> None:
+        if isinstance(self.robot, MockRobot):
+            self.robot.clear_speech_if_expired()
+        now = datetime.now(ZoneInfo(self.config.schedule.timezone))
+        enroll = mono < self._enroll_until
+        want_video = enroll or (
+            self.controller.switch_on and self.controller.settings.schedule.allows(now)
+        ) or self.controller.was_guarding
+        frame = None
+        score = None
+        cx = cy = None
+        if want_video:
+            raw = self.robot.get_frame()
+            if raw is not None:
+                frame = scale_bgr(raw, self.config.camera.width, self.config.camera.height)
+                self.latest_frame = frame
+                self.latest_jpeg = bgr_to_jpeg(frame)
+                gray = prepare(frame)
+                score, cx, cy = compare(self._prev, gray)
+                self._prev = gray
+            else:
+                self.latest_frame = None
+                self.latest_jpeg = self._sleep_jpeg
+                self._prev = None
+        else:
+            self.latest_frame = None
+            self.latest_jpeg = self._sleep_jpeg
+            self._prev = None
+        doa = self.robot.get_doa() if want_video else None
+        speech = False
+        angle = None
+        if doa is not None:
+            angle, speech = doa
+        decision = self.controller.tick(
+            now,
+            mono,
+            motion_score=score,
+            cx=cx,
+            cy=cy,
+            speech=speech,
+            doa_rad=angle,
+            frame_w=self.config.camera.width,
+            frame_h=self.config.camera.height,
+        )
+        if decision.wake:
+            self.mover.submit(self.robot.wake)
+        if decision.sleep and self.config.guard.sleep_when_idle and not enroll:
+            self.encoder.stop()
+            self.mover.submit(self.robot.sleep)
+        if decision.guarding:
+            if not self.encoder.running:
+                self.encoder.start()
+            if frame is not None:
+                self.encoder.submit(frame)
+        elif self.encoder.running and not enroll:
+            self.encoder.stop()
+        if decision.head is not None:
+            self._look(decision.head)
+        if self.camera is not None and decision.motion_latched != self._motion_published:
+            self._motion_published = decision.motion_latched
+            self.camera.publish_motion(decision.motion_latched)
+        if decision.motion_rising:
+            self._alert(mono, frame, decision)
+        with self._lock:
+            self.decision_view = {
+                "guarding": decision.guarding,
+                "schedule_open": decision.schedule_open,
+                "motion": decision.motion_latched,
+                "suppressed": decision.suppressed,
+                "masked": decision.masked,
+            }
+
+    def _look(self, head) -> None:
+        width, height = self.config.camera.width, self.config.camera.height
+        if head.kind == "sound" and head.doa_rad is not None:
+            angle = head.doa_rad
+            self.mover.submit(lambda: self.robot.look_at_sound(angle, head.duration_s))
+        elif head.kind == "pixel" and head.u is not None and head.v is not None:
+            u, v = head.u, head.v
+            self.mover.submit(lambda: self.robot.look_at_pixel(u, v, head.duration_s, width, height))
+        else:
+            yaw, pitch, body, duration = head.yaw_deg, head.pitch_deg, head.body_yaw_deg, head.duration_s
+            self.mover.submit(lambda: self.robot.goto_pose(yaw, pitch, body, duration))
+
+    def _alert(self, mono: float, frame, decision) -> None:
+        hit = FaceHit(None, False, 0.0)
+        if frame is not None:
+            try:
+                embedding = self.face_encoder.embed(frame)
+                hit = self.gallery.match(embedding)
+            except Exception:  # noqa: BLE001
+                log.exception("Gezichtsherkenning faalde")
+        self.face = hit
+        kind = "sound" if decision.speech and not decision.visual else "motion"
+        self.last_event = {
+            "at": datetime.now(ZoneInfo(self.config.schedule.timezone)).isoformat(timespec="seconds"),
+            "kind": kind,
+            "known": hit.known,
+            "name": hit.name,
+        }
+        if mono - self._last_alert < self.config.guard.alert_cooldown_s:
+            return
+        self._last_alert = mono
+        threading.Thread(target=self._play, args=(hit,), daemon=True).start()
+
+    def _play(self, hit: FaceHit) -> None:
+        path = self._chirp
+        if self.config.alert.say:
+            if hit.known and hit.name:
+                text = self.config.alert.known_text.format(name=hit.name)
+            else:
+                text = self.config.alert.unknown_text
+            spoken = self.config.data_dir() / "alert.wav"
+            if speak_to_wav(text, spoken):
+                path = spoken
+        try:
+            self.robot.play_sound(str(path))
+        except Exception:  # noqa: BLE001
+            log.exception("Geluid afspelen faalde")
+
+
+def _schedule_public(config: AppConfig) -> list[dict]:
+    from reachy_homekit_camera.guard import format_clock
+
+    names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    return [
+        {
+            "days": [names[index] for index in sorted(window.days)],
+            "start": format_clock(window.start_minute),
+            "end": format_clock(window.end_minute),
+        }
+        for window in config.schedule.windows
+    ]

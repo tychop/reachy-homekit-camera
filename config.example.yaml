@@ -1,0 +1,78 @@
+# Reachy Guard. Kopieer naar ~/.config/reachy-guard/config.yaml om aan te passen.
+# The default host is the mDNS name. DHCP may change the address.
+# Fallbacks: the router DNS name, and the last address seen on this network.
+
+robot:
+  host: reachy-mini.local
+  fallbacks:
+    - reachy-mini.home
+    - reachy-mini.local
+  port: 8000
+  # On the robot itself, 127.0.0.1 wins so the app does not depend on an mDNS hairpin.
+  prefer_localhost: true
+
+homekit:
+  name: Reachy Mini
+  bridge_name: Reachy Guard
+  switch_name: Guard
+  port: 51827
+  # true: a bridge with a separate switch accessory. false: the switch is on the camera.
+  bridge: true
+  pin: null
+  advertise_ip: null
+
+guard:
+  timezone: Europe/Amsterdam
+  sleep_when_idle: true
+  motion_hold_s: 8
+  alert_cooldown_s: 25
+  mask_tail_s: 0.7
+  enroll_wake_s: 120
+  # A cautious cap for the yaw fallback path, not a factory specification.
+  head_yaw_limit_deg: 40
+  body_yaw_limit_deg: 160
+  look_duration_s: 0.6
+  doa_deadzone_deg: 8
+  motion_deadzone: 0.18
+  wake_mask_s: 4
+  sound_triggers_motion: true
+  yaw_gain_deg: 35
+  pitch_gain_deg: 20
+
+schedule:
+  timezone: Europe/Amsterdam
+  windows:
+    - days: [mon, tue, wed, thu, fri, sat, sun]
+      start: "00:00"
+      end: "24:00"
+
+patrol:
+  interval_s: 20
+  poses:
+    - {yaw: 25, pitch: 6, duration_s: 1.2, hold_s: 2.0}
+    - {yaw: 0, pitch: 0, duration_s: 1.0, hold_s: 1.5}
+    - {yaw: -25, pitch: -4, duration_s: 1.2, hold_s: 2.0}
+    - {yaw: 0, pitch: 8, duration_s: 1.0, hold_s: 1.5}
+
+camera:
+  width: 640
+  height: 480
+  fps: 8
+  bitrate_kbps: 700
+  gop_frames: 16
+  prebuffer_s: 4
+  fragment_s: 2
+  sensitivity: 0.55
+
+faces:
+  threshold: 0.82
+  max_samples: 5
+
+web:
+  host: 0.0.0.0
+  port: 8091
+
+alert:
+  say: true
+  unknown_text: "Onbekend persoon gedetecteerd"
+  known_text: "{name} is gezien"

@@ -1,0 +1,33 @@
+[project]
+name = "reachy-homekit-camera"
+version = "0.1.0"
+description = "Reachy Guard: Reachy Mini Wireless as a HomeKit camera with a guard schedule."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "HAP-python>=5.1",
+  "numpy",
+  "Pillow",
+  "PyYAML",
+  "qrcode",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+faces = ["opencv-python-headless"]
+
+[project.scripts]
+reachy-homekit = "reachy_homekit_camera.cli:main"
+
+[project.entry-points."reachy_mini_apps"]
+reachy_homekit_camera = "reachy_homekit_camera.main:ReachyHomekitApp"
+
+[tool.setuptools.packages.find]
+include = ["reachy_homekit_camera*"]
+
+[tool.setuptools.package-data]
+reachy_homekit_camera = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

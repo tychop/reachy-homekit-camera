@@ -1,3 +1,147 @@
-# New repo
+---
+title: Reachy Guard
+tags:
+  - reachy_mini_python_app
+---
 
-This repo was created by a Cursor cloud agent.
+# Reachy Guard
+
+Reachy Mini Wireless becomes a HomeKit camera for Apple Home. Guarding turns on when the **Guard** switch is on and the on-device schedule is open. No Home Assistant, and no Mac left on as a server: the process belongs on the robot itself.
+
+The switch is a HomeKit accessory. A Home app automation turns it on when the last person leaves and off when someone arrives. The schedule (time zone Europe/Amsterdam, all day by default) stays on the device.
+
+## Waarom HAP-python
+
+HomeKit Secure Video is not a plain RTSP stream. The home hub wants a camera with RTP/SRTP for live view, a motion sensor as the trigger, a prebuffer, and fragmented MP4 over the HomeKit Data Stream.
+
+| Option | Fits the Mini? |
+| --- | --- |
+| HAP-python ≥ 5.1 | Yes. Same process as the Python app. Classic HKSV since 5.1 (recording management + HDS). |
+| HAP-NodeJS / Scrypted | HKSV works, but it is a second runtime next to the daemon. Too heavy on about 4 GB of RAM. |
+| go2rtc | Small binary, live view is possible. HKSV in the stable release is not reliable; the full implementation is still in open pull requests. |
+
+So this app uses HAP-python, with one software H.264 encode (ffmpeg libx264, ultrafast, 640×480, 8 fps). The hardware encoder `v4l2h264enc` stays with the daemon for WebRTC. This app reads raw frames through the SDK and does not open the hardware encoder.
+
+## Wat je nodig hebt
+
+- A Reachy Mini Wireless, daemon running, on the same LAN as the iPhone.
+- A home hub (HomePod, Apple TV, or iPad) and iCloud+ for HKSV recordings. Without a hub you still get live view after pairing, but no recording.
+- `ffmpeg` with libx264 on the robot. Without ffmpeg, snapshots, motion, and the switch still work; live view and recording fragments do not.
+- Optional: `espeak-ng` for a spoken sentence, `opencv-python-headless` for real face detection.
+
+## Hostnamen
+
+The default is `reachy-mini.local` (mDNS). The SDK does the same. Fallbacks, if mDNS is broken:
+
+1. `reachy-mini.home` — the router DNS name
+2. `reachy-mini.local` — laatst geziene adres op dit netwerk, kan veranderen door DHCP
+
+On the robot itself, `127.0.0.1:8000` is tried first, then that list. The app still works when the robot cannot resolve its own mDNS name. A flag or `REACHY_GUARD_HOST` skips the list. The previous environment variable name is still read once.
+
+## Install on the robot
+
+```bash
+scp -r . pollen@reachy-mini.local:/tmp/reachy-guard
+ssh pollen@reachy-mini.local
+sudo apt-get install -y ffmpeg
+/venvs/apps_venv/bin/pip install /tmp/reachy-guard
+# optional, for Haar detection:
+# /venvs/apps_venv/bin/pip install opencv-python-headless
+curl -X POST http://127.0.0.1:8000/api/apps/start-app/reachy_homekit_camera
+```
+
+Start again after a reboot or an antenna tap:
+
+```bash
+curl -X PUT http://127.0.0.1:8000/api/apps/startup-app \
+  -H 'Content-Type: application/json' \
+  -d '{"startup_app":"reachy_homekit_camera"}'
+```
+
+De pagina staat op `http://reachy-mini.local:8091`. Logs: `sudo journalctl -u reachy-mini-daemon -f`.
+
+Pairing: open the page, read the code or scan the QR, and add an accessory in Home. The bridge is called Reachy Guard, the camera Reachy Mini, the switch Guard.
+
+Automations, with no time condition (the schedule does the hours):
+
+- Laatste persoon vertrekt → zet Guard aan
+- Iemand komt thuis → zet Guard uit
+
+## Locally, without a robot
+
+```bash
+python3 -m pip install -e '.[dev]'
+python3 -m pytest
+python3 -m reachy_homekit_camera --mock
+```
+
+Mock mode has a fake camera and a fake head. On the page you can simulate motion and a voice on the left or right. Faces in the mock are a fixed pattern in the center of the picture.
+
+Een foto inschrijven vanaf een bestand:
+
+```bash
+python3 -m reachy_homekit_camera enroll --name Tycho --image foto.jpg
+```
+
+## Configuration
+
+`config.example.yaml`. Without a file, the same defaults apply. The page writes changes to `~/.config/reachy-guard/config.yaml`. State (switches, faces, HomeKit keys) is in `~/.local/share/reachy-guard/`. HAP-python stores the pairing, not the setup code; that code is in `pairing.json` so the QR stays the same after a restart.
+
+Guard = switch on **and** schedule open. No windows in the schedule means: open all day, only the switch counts. An end time before the start time runs past midnight; the listed days are the days the window starts.
+
+When guarding turns off, the robot may sleep (`guard.sleep_when_idle`). The Mini camera only delivers a picture when it is awake. Home then shows a still frame “Reachy is sleeping”. Looking at the camera in the Home app does not wake it. The button on the page does, for two minutes, so you can enroll a face.
+
+While guarding, a patrol runs (poses in degrees, the same yaw and pitch as `create_head_pose`). Motion or speech turns the head that way. For as long as the head itself is moving, plus a short tail (`mask_tail_s`), no motion event goes to HomeKit. That way HKSV does not record its own head.
+
+On an event: motion sensor on (notification + recording if the hub is set that way), a sound or `espeak-ng` in Dutch, and a local known/unknown label.
+
+## SDK-grens
+
+Aangeroepen, en gedocumenteerd door Pollen / Hugging Face:
+
+- `ReachyMini(host="reachy-mini.local", connection_mode="localhost_only"|"network", media_backend=..., automatic_body_yaw=True)`
+- `wake_up`, `goto_sleep`, `goto_target`, `create_head_pose`
+- `look_at_world` and `get_current_head_pose` as in the official direction-of-arrival example: point `[sin θ, cos θ, 0]`, θ with 0 = left, π/2 = front/back, π = right
+- `look_at_image(u, v)` voor beeld (u naar rechts, v naar beneden, strikt binnen de resolutie)
+- `media.get_frame`, `media.get_DoA`, `media.play_sound`
+- `GET /api/state/doa` (`angle`, `speech_detected`) en `GET /api/daemon/status` (`backend_status.motor_control_mode`)
+
+`get_DoA` is tried first on the media object, without `start_recording()`, because that call marks the audio devices as busy. If that fails, the REST route from the example is used.
+
+Niet zeker, daarom geïsoleerd:
+
+- `get_frame` is documented in Python only as “uint8, HxWx3”. The media stack describes raw BGR over IPC. The encoder assumes BGR. If the SDK is RGB, the colors in Home are swapped.
+- The 40° yaw limit and the 160° body limit are a software cap for the fallback path (`yaw = -(doa − π/2)`, remainder on the body). `look_at_world` / `look_at_image` do their own IK on the robot. The pitch sign of the pixel fallback path is an assumption.
+- `goto_target(..., method="minjerk")` follows the public examples. If the installed enum rejects a string, the adapter tries `InterpolationTechnique.MIN_JERK` and then the default.
+- The JS lifecycle says embed apps should not wake or sleep themselves. This Python app does, because Guard off means sleep. The daemon often already wakes the robot before the app starts. Expect a wake sound and then, if Guard is off, the sleep sound. Not tried on hardware.
+- Haar plus a 16×16 cosine is a household matcher, not a deep network. Without OpenCV there is only a center crop, usable for the mock and for a tightly framed photo, not as a detector.
+
+## Niet getest op hardware
+
+There is no Reachy and no Apple home hub here. What was tested: switch and schedule, the mask during own movement, DoA to yaw, prebuffer, fMP4 boxes, faces on synthetic images, and that the HAP camera advertises the recording service, the motion sensor, and the switch with a 4 s prebuffer.
+
+Niet getest:
+
+- Pairing, live view, and a real HKSV clip in iCloud
+- Whether a bridge (two accessories behind one code) is accepted by your iOS version for Secure Video. Set `homekit.bridge: false` if the camera pairs but does not offer recording; the switch then sits on the camera
+- Heat, Wi-Fi contention between the daemon WebRTC and the HomeKit RTP, and motor wear from patrol
+- Whether `look_at_image` has calibration on your daemon version (otherwise the yaw fallback path)
+- Colors (BGR/RGB) and whether iOS accepts the video without audio packets. The stream advertises Opus but sends video only, to avoid a second encode and the microphone lock
+
+## Risico's
+
+- **HKSV on an uncertified accessory.** Apple can reject the camera, recordings can be empty, and a hub update can change the TLV requirements. HAP-python 5.1+ implements the classic path (not the experimental 17.99 WebRTC path). The fMP4 muxer here is a minimal ISO-BMFF and has not been validated against a hub.
+- **Encoder.** One hardware encoder. This app does not open it. Software x264 at 640×480/8 fps should fit; if the Pi gets hot, lower `camera.fps` and `bitrate_kbps` and make the patrol slower.
+- **Motors and heat.** Patrol and looking toward sound are real movements. The schedule and the switch exist so that does not run all day.
+- **The web page has no login.** Anyone on the LAN can see the HomeKit code until pairing and can enroll faces. Do not port-forward it.
+- **Sleep while the app holds the lock.** The daemon can reset the pose or stop the app. If the robot wakes again right after “sleep”, that is this interaction.
+
+## English
+
+Reachy Guard turns a Reachy Mini Wireless into a HomeKit camera that runs on the robot. Guarding is on only when the HomeKit switch **Guard** is on (your Home automations should set it when the last person leaves and clear it when someone arrives) and the on-device schedule is open.
+
+The stack is HAP-python ≥ 5.1 because that release speaks classic HomeKit Secure Video (recording management, a linked motion sensor, fragmented MP4 over the HomeKit Data Stream) inside the Python app. Scrypted and HAP-NodeJS are heavier than the Mini’s RAM budget. go2rtc is small, but stable HKSV is not there yet.
+
+Default host is `reachy-mini.local`. Documented fallbacks are `reachy-mini.home` and `reachy-mini.local`. On the robot, localhost is tried first. Install with the steps above, `ffmpeg` required for live view and recording. Run `python3 -m reachy_homekit_camera --mock` without hardware.
+
+Nothing here was tested on a real robot or a Home hub. The known risks are an uncertified HKSV accessory, software-encoder heat next to the daemon’s hardware encoder, and motor wear from patrol. SDK calls are limited to documented methods; uncertain behavior sits behind `SdkRobot` and is listed above.
