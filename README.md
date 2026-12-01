@@ -40,15 +40,17 @@ On the robot itself, `127.0.0.1:8000` is tried first, then that list. The app st
 
 ## Install on the robot
 
+From the source tarball or the wheel (no OpenCV, no model download):
+
 ```bash
-scp -r . pollen@reachy-mini.local:/tmp/reachy-guard
+scp reachy-homekit-camera.tar.gz pollen@reachy-mini.local:/tmp/
 ssh pollen@reachy-mini.local
 sudo apt-get install -y ffmpeg
-/venvs/apps_venv/bin/pip install /tmp/reachy-guard
-# optional, for Haar detection:
-# /venvs/apps_venv/bin/pip install opencv-python-headless
+/venvs/apps_venv/bin/pip install /tmp/reachy-homekit-camera.tar.gz
 curl -X POST http://127.0.0.1:8000/api/apps/start-app/reachy_homekit_camera
 ```
+
+`ffmpeg` is the only system package. On Debian arm64 the package itself is about 2.5 MB; with libavcodec and codecs, expect roughly 40–100 MB, less if GStreamer already has those libraries. Pip then adds HAP-python, Pillow, and qrcode. Numpy, PyYAML, and zeroconf are already required by current `reachy-mini`, so they are not fetched again. Expect about 20–40 MB extra in `apps_venv`. Do not add OpenCV for the base install: faces are a center crop, with no network and no model. Haar detection works only when `cv2` is already in the venv. `opencv-python-headless` is a separate extra of about 36 MB (wheel) and is not part of this install.
 
 Start again after a reboot or an antenna tap:
 
@@ -140,7 +142,7 @@ Niet getest:
 
 Reachy Guard turns a Reachy Mini Wireless into a HomeKit camera that runs on the robot. Guarding is on only when the HomeKit switch **Guard** is on (your Home automations should set it when the last person leaves and clear it when someone arrives) and the on-device schedule is open.
 
-The stack is HAP-python ≥ 5.1 because that release speaks classic HomeKit Secure Video (recording management, a linked motion sensor, fragmented MP4 over the HomeKit Data Stream) inside the Python app. Scrypted and HAP-NodeJS are heavier than the Mini’s RAM budget. go2rtc is small, but stable HKSV is not there yet.
+The stack is HAP-python ≥ 5.1 because that release speaks classic HomeKit Secure Video (recording management, a linked motion sensor, fragmented MP4 over the HomeKit Data Stream) inside the Python app. Scrypted and HAP-NodeJS are heavier than the Mini’s RAM budget. go2rtc is small, but stable HKSV is not there yet. The base install does not download a face model and does not depend on OpenCV. Numpy, PyYAML and zeroconf are already required by current `reachy-mini`, so a fresh pip install into `/venvs/apps_venv` adds roughly 20–40 MB plus an `ffmpeg` apt install.
 
 Default host is `reachy-mini.local`. Documented fallbacks are `reachy-mini.home` and `reachy-mini.local`. On the robot, localhost is tried first. Install with the steps above, `ffmpeg` required for live view and recording. Run `python3 -m reachy_homekit_camera --mock` without hardware.
 
