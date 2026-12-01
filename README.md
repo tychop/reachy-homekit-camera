@@ -31,12 +31,7 @@ So this app uses HAP-python, with one software H.264 encode (ffmpeg libx264, ult
 
 ## Host names
 
-The default is `reachy-mini.local` (mDNS). The SDK does the same. Fallbacks, if mDNS is broken:
-
-1. `reachy-mini.home` — the router DNS name
-2. `reachy-mini.local` — the last address seen on this network; DHCP can change it
-
-On the robot itself, `127.0.0.1:8000` is tried first, then that list. The app still works when the robot cannot resolve its own mDNS name. A flag or `REACHY_GUARD_HOST` skips the list. The previous environment variable name is still read once.
+The default is `reachy-mini.local` (mDNS). The SDK does the same. If that name does not resolve, the next hostname is `reachy-mini.home` (router DNS). On the robot itself, `127.0.0.1:8000` is tried first, then that list. A flag, `robot.host` in the config, or `REACHY_GUARD_HOST` skips the list. Use `<robot-ip>` there when you need a raw address. The previous environment variable name is still read once.
 
 ## Install on the robot
 

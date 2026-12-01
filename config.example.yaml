@@ -1,12 +1,11 @@
 # Reachy Guard. Copy to ~/.config/reachy-guard/config.yaml to change it.
 # The default host is the mDNS name. DHCP may change the address.
-# Fallbacks: the router DNS name, and the last address seen on this network.
+# Extra hostnames only. Put a raw address in your local config or pass --host.
 
 robot:
   host: reachy-mini.local
   fallbacks:
     - reachy-mini.home
-    - reachy-mini.local
   port: 8000
   # On the robot itself, 127.0.0.1 wins so the app does not depend on an mDNS hairpin.
   prefer_localhost: true

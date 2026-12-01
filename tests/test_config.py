@@ -11,8 +11,7 @@ def test_example_uses_mdns_and_documents_the_fallbacks():
     config = load_config(path)
     assert config.robot.host == "reachy-mini.local"
     assert config.robot.fallbacks == DOCUMENTED_FALLBACKS
-    assert "reachy-mini.local" in config.robot.fallbacks
-    assert "reachy-mini.home" in config.robot.fallbacks
+    assert config.robot.fallbacks == ("reachy-mini.home",)
     assert config.robot.prefer_localhost is True
     assert config.homekit.switch_name == "Guard"
     assert config.homekit.bridge_name == "Reachy Guard"

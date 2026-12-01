@@ -9,9 +9,9 @@ from reachy_homekit_camera.host import (
 
 def test_default_order_is_localhost_then_mdns_then_documented_fallbacks():
     hosts = candidate_hosts()
-    assert hosts == ["127.0.0.1", "reachy-mini.local", "reachy-mini.home", "reachy-mini.local"]
+    assert hosts == ["127.0.0.1", "reachy-mini.local", "reachy-mini.home"]
     assert DEFAULT_HOST == "reachy-mini.local"
-    assert DOCUMENTED_FALLBACKS == ("reachy-mini.home", "reachy-mini.local")
+    assert DOCUMENTED_FALLBACKS == ("reachy-mini.home",)
 
 
 def test_override_skips_the_search_list(monkeypatch):
@@ -27,7 +27,7 @@ def test_resolve_picks_the_first_host_that_answers():
         return host == "reachy-mini.local"
 
     chosen = resolve_host(
-        ["127.0.0.1", "reachy-mini.local", "reachy-mini.local"],
+        ["127.0.0.1", "reachy-mini.local", "reachy-mini.home"],
         probe=probe,
         port=8000,
     )

@@ -10,7 +10,7 @@ import urllib.request
 from reachy_homekit_camera.legacy import previous_env
 
 DEFAULT_HOST = "reachy-mini.local"
-DOCUMENTED_FALLBACKS = ("reachy-mini.home", "reachy-mini.local")
+DOCUMENTED_FALLBACKS = ("reachy-mini.home",)
 OVERRIDE_ENV = "REACHY_GUARD_HOST"
 
 
