@@ -67,7 +67,11 @@ def test_detection_does_not_play_a_sound(tmp_path, monkeypatch):
 
 def test_detection_on_still_turns_toward_motion():
     controller = guard(True)
-    decision = controller.tick(NOW, 5.0, motion_score=100, cx=-0.8, cy=0.2)
+    controller.patrol.next_mono = 6.0
+    decision = None
+    for step in range(3):
+        decision = controller.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2)
+    assert decision is not None
     assert decision.motion_rising
     assert decision.head is not None
     assert decision.head.kind == "pixel"
@@ -83,6 +87,7 @@ def test_measure_includes_score_centroid_bbox_and_region():
     assert view.bbox is not None
     assert view.bbox[2] > 0 and view.bbox[3] > 0
     assert view.region == "links-boven"
+    assert view.uniform is False
 
 
 def test_detection_saves_a_thumbnail(tmp_path, monkeypatch):

@@ -116,6 +116,10 @@ class MockRobot:
             self.sounds.append(path)
             self.events.append("soundfile")
 
+    def wiggle_antennas(self) -> None:
+        with self._lock:
+            self.events.append("antennas")
+
     def get_frame(self):
         with self._lock:
             if not self.awake:
@@ -285,6 +289,24 @@ class SdkRobot:
 
     def play_sound(self, path: str) -> None:
         self.mini.media.play_sound(path)
+
+    def wiggle_antennas(self) -> None:
+        """Small antenna move, no sound. body_yaw=None so the body does not snap to 0."""
+
+        from reachy_homekit_camera.aiming import ANTENNA_DEG
+
+        amp = math.radians(ANTENNA_DEG)
+        self._move_antennas([amp, -amp], 0.4)
+        self._move_antennas([0.0, 0.0], 0.6)
+
+    def _move_antennas(self, antennas: list[float], duration: float) -> None:
+        try:
+            self.mini.goto_target(antennas=antennas, duration=duration, body_yaw=None, method="minjerk")
+        except (TypeError, ValueError):
+            self.mini.goto_target(antennas=antennas, duration=duration, body_yaw=None)
+        except Exception as exc:  # noqa: BLE001
+            self._trace_failure("antennas", exc)
+            raise
 
     def sample_pose(self) -> dict | None:
         """Gemeten houding. Eerste gewricht is de yaw vóór de stewart-motoren (SDK-commentaar)."""

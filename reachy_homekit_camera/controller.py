@@ -5,7 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from reachy_homekit_camera.doa import doa_to_yaw, norm_to_pixel, offset_to_yaw_pitch
+from reachy_homekit_camera.aiming import (
+    ANTENNA_S,
+    DETECTION_DWELL_S,
+    TURN_S,
+    MotionPersist,
+    SoundTurnGate,
+    whole_frame,
+)
+from reachy_homekit_camera.doa import norm_to_pixel, offset_to_yaw_pitch
 from reachy_homekit_camera.guard import Schedule, is_guarding
 from reachy_homekit_camera.motion_mask import MotionMask
 from reachy_homekit_camera.patrol import Patrol, Pose
@@ -89,6 +97,8 @@ class GuardController:
         self.detection_enabled = True
         self.was_guarding = False
         self.motion_until = 0.0
+        self.sound_gate = SoundTurnGate()
+        self.motion_persist = MotionPersist()
 
     def set_switch(self, on: bool) -> None:
         self.switch_on = bool(on)
@@ -117,6 +127,7 @@ class GuardController:
         frame_h: int = 480,
         bbox: list[int] | None = None,
         region: str | None = None,
+        uniform: bool = False,
     ) -> Decision:
         settings = self.settings
         schedule_open = settings.schedule.allows(now)
@@ -130,12 +141,20 @@ class GuardController:
             self.patrol.defer(mono, settings.patrol_interval_s)
 
         masked = self.mask.active(mono)
-        visual = motion_score is not None and motion_score >= settings.threshold()
-        speech_hit = bool(speech) and doa_rad is not None
         act = self.detection_enabled
+        above = motion_score is not None and motion_score >= settings.threshold()
+        covers_frame = whole_frame(bbox, frame_w, frame_h) or uniform
+        localized = above and cx is not None and not covers_frame
+        visual_ready = self.motion_persist.push(localized and act and not masked)
+        speech_flag = bool(speech) and doa_rad is not None
+        sound_offset = None
+        if act and settings.sound_triggers_motion:
+            sound_offset = self.sound_gate.consider(mono, speech_flag, doa_rad, moving=masked or not guarding)
+        else:
+            self.sound_gate.samples.clear()
         if not act:
             self.motion_until = 0.0
-        detected = act and (visual or (speech_hit and settings.sound_triggers_motion)) and not masked
+        detected = act and (visual_ready or sound_offset is not None) and not masked
 
         rising = False
         if not guarding:
@@ -149,8 +168,8 @@ class GuardController:
         if guarding and not masked:
             head = self._choose_head(
                 mono,
-                visual=visual and act,
-                speech_hit=speech_hit and act,
+                visual=visual_ready and act,
+                sound_offset=sound_offset if act else None,
                 cx=cx,
                 cy=cy,
                 doa_rad=doa_rad,
@@ -158,8 +177,12 @@ class GuardController:
                 frame_h=frame_h,
             )
             if head is not None:
-                self.mask.begin_movement(mono, head.duration_s)
-                self.patrol.defer(mono, head.duration_s)
+                if head.kind == "sound":
+                    self.sound_gate.note_turn(mono)
+                extra = 0.0 if head.kind == "pose" else ANTENNA_S
+                dwell = 0.0 if head.kind == "pose" else DETECTION_DWELL_S
+                self.mask.begin_movement(mono, head.duration_s + extra)
+                self.patrol.defer(mono, head.duration_s + extra + dwell)
 
         decision = Decision(
             guarding=guarding,
@@ -168,21 +191,28 @@ class GuardController:
             sleep=sleep,
             motion_latched=latched,
             motion_rising=rising and guarding,
-            suppressed=bool(visual or speech_hit) and masked and guarding,
-            visual=visual,
-            speech=speech_hit,
+            suppressed=bool(above or speech_flag) and masked and guarding,
+            visual=visual_ready,
+            speech=sound_offset is not None,
             masked=masked,
             head=head,
         )
         why = _detector_why(decision)
-        if not self.detection_enabled and (visual or speech_hit):
+        if not self.detection_enabled and (above or speech_flag):
             why = "detection off"
+        elif covers_frame and above:
+            why = "motion across the whole frame"
+        elif above and not visual_ready and act:
+            why = "motion not stable yet"
+        elif speech_flag and sound_offset is None and act and not masked:
+            why = "sound too short or unstable"
         self._trace_detector(
             decision,
             motion_score=motion_score,
             cx=cx,
             cy=cy,
-            speech=speech_hit,
+            speech=speech_flag,
+            uniform=covers_frame,
             doa_rad=doa_rad,
             bbox=bbox,
             region=region,
@@ -208,6 +238,7 @@ class GuardController:
                     "cy": fields.get("cy"),
                     "speech": fields.get("speech"),
                     "doa_rad": fields.get("doa_rad"),
+                    "uniform": fields.get("uniform"),
                     "bbox": fields.get("bbox"),
                     "region": fields.get("region"),
                     "detection_enabled": self.detection_enabled,
@@ -230,7 +261,7 @@ class GuardController:
         mono: float,
         *,
         visual: bool,
-        speech_hit: bool,
+        sound_offset: float | None,
         cx: float | None,
         cy: float | None,
         doa_rad: float | None,
@@ -238,20 +269,15 @@ class GuardController:
         frame_h: int,
     ) -> HeadCommand | None:
         settings = self.settings
-        if speech_hit and doa_rad is not None:
-            target = doa_to_yaw(
-                doa_rad,
-                head_limit_deg=settings.head_yaw_limit_deg,
-                body_limit_deg=settings.body_yaw_limit_deg,
+        if sound_offset is not None:
+            yaw = sound_offset if abs(sound_offset) >= settings.doa_deadzone_deg else 0.0
+            return HeadCommand(
+                kind="sound",
+                duration_s=TURN_S,
+                yaw_deg=yaw,
+                body_yaw_deg=None,
+                doa_rad=doa_rad,
             )
-            if abs(target.desired_yaw_deg) >= settings.doa_deadzone_deg:
-                return HeadCommand(
-                    kind="sound",
-                    duration_s=settings.look_duration_s,
-                    yaw_deg=target.head_yaw_deg,
-                    body_yaw_deg=target.body_yaw_deg,
-                    doa_rad=doa_rad,
-                )
         if visual and cx is not None and cy is not None:
             if abs(cx) >= settings.motion_deadzone or abs(cy) >= settings.motion_deadzone:
                 yaw, pitch = offset_to_yaw_pitch(
@@ -260,7 +286,7 @@ class GuardController:
                 u, v = norm_to_pixel(cx, cy, frame_w, frame_h)
                 return HeadCommand(
                     kind="pixel",
-                    duration_s=settings.look_duration_s,
+                    duration_s=TURN_S,
                     yaw_deg=yaw,
                     pitch_deg=pitch,
                     u=u,

@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from reachy_homekit_camera.aiming import TURN_S, absolute_look
 from reachy_homekit_camera.config import AppConfig
 from reachy_homekit_camera.controller import GuardController, GuardSettings
 from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_available
@@ -260,6 +261,7 @@ class Runtime:
         cx = cy = None
         bbox = None
         region = None
+        uniform = False
         if want_video:
             raw = self.robot.get_frame()
             if raw is not None:
@@ -275,6 +277,7 @@ class Runtime:
                     frame_width=frame.shape[1],
                 )
                 score, cx, cy, bbox, region = view.score, view.cx, view.cy, view.bbox, view.region
+                uniform = view.uniform
                 self._prev = gray
             else:
                 self.latest_frame = None
@@ -301,6 +304,7 @@ class Runtime:
             frame_h=self.config.camera.height,
             bbox=bbox,
             region=region,
+            uniform=uniform,
         )
         if want_video and self._asleep:
             self._asleep = False
@@ -400,38 +404,60 @@ class Runtime:
 
     def _look(self, head) -> None:
         source = {"pose": "patrol", "pixel": "detector", "sound": "sound-turn"}.get(head.kind, head.kind)
-        method = {"pose": "minjerk", "pixel": "look_at_image", "sound": "look_at_world"}.get(head.kind, "minjerk")
-        body = head.body_yaw_deg
+        current_yaw, current_pitch = self._current_angles()
+        if head.kind == "pose":
+            yaw, pitch = head.yaw_deg, head.pitch_deg
+            offset_yaw = None
+        else:
+            yaw, pitch = absolute_look(current_yaw, current_pitch, head.yaw_deg, head.pitch_deg)
+            offset_yaw = head.yaw_deg
+        body = None if head.kind != "pose" else head.body_yaw_deg
+        antennas = None if head.kind == "pose" else [15.0, -15.0]
         self.motion.note(
             {
                 "kind": "command",
                 "source": source,
                 "roll_deg": 0.0,
-                "pitch_deg": head.pitch_deg,
-                "yaw_deg": head.yaw_deg,
+                "pitch_deg": pitch,
+                "yaw_deg": yaw,
+                "offset_yaw_deg": offset_yaw,
+                "current_yaw_deg": current_yaw,
                 "body_yaw_deg": body,
-                "antennas_deg": None,
-                "duration_s": head.duration_s,
-                "method": method,
+                "antennas_deg": antennas,
+                "duration_s": TURN_S if head.kind != "pose" else head.duration_s,
+                "method": "minjerk",
                 "doa_rad": head.doa_rad,
                 "pixel_u": head.u,
                 "pixel_v": head.v,
             },
             (
-                f"commando {source} yaw={head.yaw_deg:.1f} pitch={head.pitch_deg:.1f} "
-                f"body={body} duur={head.duration_s:.2f}s {method}"
+                f"commando {source} yaw={yaw:.1f} pitch={pitch:.1f} "
+                f"body={body} duur={head.duration_s:.2f}s minjerk"
             ),
         )
-        width, height = self.config.camera.width, self.config.camera.height
-        if head.kind == "sound" and head.doa_rad is not None:
-            angle = head.doa_rad
-            self.mover.submit(lambda: self.robot.look_at_sound(angle, head.duration_s))
-        elif head.kind == "pixel" and head.u is not None and head.v is not None:
-            u, v = head.u, head.v
-            self.mover.submit(lambda: self.robot.look_at_pixel(u, v, head.duration_s, width, height))
-        else:
-            yaw, pitch, body, duration = head.yaw_deg, head.pitch_deg, head.body_yaw_deg, head.duration_s
-            self.mover.submit(lambda: self.robot.goto_pose(yaw, pitch, body, duration))
+        duration = head.duration_s
+        wiggle = head.kind != "pose"
+
+        def run() -> None:
+            self.robot.goto_pose(yaw, pitch, body, duration if not wiggle else TURN_S)
+            if wiggle:
+                self.robot.wiggle_antennas()
+
+        self.mover.submit(run)
+
+    def _current_angles(self) -> tuple[float, float]:
+        try:
+            sample = self.robot.sample_pose()
+        except Exception:  # noqa: BLE001
+            return 0.0, 0.0
+        if not sample:
+            return 0.0, 0.0
+        yaw = sample.get("yaw_deg")
+        pitch = sample.get("pitch_deg")
+        return (
+            float(yaw) if isinstance(yaw, (int, float)) else 0.0,
+            float(pitch) if isinstance(pitch, (int, float)) else 0.0,
+        )
 
     def _alert(self, mono: float, frame, decision) -> None:
         hit = FaceHit(None, False, 0.0)

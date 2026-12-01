@@ -29,9 +29,12 @@ def test_motion_after_the_wake_mask_looks_and_then_suppresses_the_next_frame():
     guard = controller()
     guard.prime(robot_awake=True)
     guard.set_switch(True)
-    first = guard.tick(NOW, 10.0, motion_score=100, cx=0.8, cy=0.2)
+    first = None
+    for step in range(3):
+        first = guard.tick(NOW, 10.0 + step * 0.1, motion_score=100, cx=0.8, cy=0.2)
+    assert first is not None
     assert first.motion_rising and first.head is not None and first.head.kind == "pixel"
-    second = guard.tick(NOW, 10.2, motion_score=100, cx=0.8, cy=0.2)
+    second = guard.tick(NOW, 10.3, motion_score=100, cx=0.8, cy=0.2)
     assert second.suppressed and not second.motion_rising
     assert second.motion_latched
     assert second.head is None
@@ -43,10 +46,12 @@ def test_sound_uses_the_doa_yaw_mapping_and_ignores_a_stale_angle():
     guard.set_switch(True)
     stale = guard.tick(NOW, 1.0, speech=False, doa_rad=0.0, motion_score=0)
     assert stale.head is None
-    heard = guard.tick(NOW, 2.0, speech=True, doa_rad=0.0, motion_score=0)
-    assert heard.head is not None and heard.head.kind == "sound"
-    assert heard.head.yaw_deg == 40
-    assert heard.head.body_yaw_deg == 50
+    heard = None
+    for step in range(4):
+        heard = guard.tick(NOW, 2.0 + step * 0.5, speech=True, doa_rad=0.0, motion_score=0)
+    assert heard is not None and heard.head is not None and heard.head.kind == "sound"
+    assert heard.head.yaw_deg == 90
+    assert heard.head.body_yaw_deg is None
     assert heard.head.doa_rad == 0.0
     assert heard.motion_rising
 
@@ -77,6 +82,12 @@ def test_front_sound_inside_the_deadzone_does_not_move():
     guard = controller()
     guard.prime(True)
     guard.set_switch(True)
-    decision = guard.tick(NOW, 3.0, speech=True, doa_rad=math.pi / 2, motion_score=0)
-    assert decision.head is None
-    assert decision.motion_rising
+    short = guard.tick(NOW, 3.0, speech=True, doa_rad=math.pi / 2, motion_score=0)
+    assert short.head is None
+    assert not short.motion_rising
+    decision = None
+    for step in range(4):
+        decision = guard.tick(NOW, 3.0 + step * 0.5, speech=True, doa_rad=math.pi / 2, motion_score=0)
+    assert decision is not None and decision.motion_rising
+    assert decision.head is not None and decision.head.kind == "sound"
+    assert decision.head.yaw_deg == 0.0

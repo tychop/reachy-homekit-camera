@@ -22,6 +22,7 @@ class MotionView:
     cy: float | None
     bbox: list[int] | None
     region: str | None
+    uniform: bool = False
 
 
 def region_name(cx: float, cy: float) -> str:
@@ -65,4 +66,31 @@ def measure(
     x1 = min(full_w, (int(xs.max()) + 1) * step)
     y1 = min(full_h, (int(ys.max()) + 1) * step)
     bbox = [x0, y0, max(1, x1 - x0), max(1, y1 - y0)]
-    return MotionView(score, cx, cy, bbox, region_name(cx, cy))
+    return MotionView(score, cx, cy, bbox, region_name(cx, cy), change_is_uniform(mask))
+
+
+def change_is_uniform(mask: np.ndarray) -> bool:
+    """True when the changed pixels are spread across the frame, with no blob.
+
+    An exposure jump fills almost every cell. A person fills one or two cells,
+    and one cell holds most of the pixels.
+    """
+
+    height, width = mask.shape
+    if height < 3 or width < 3:
+        return False
+    grid = 3
+    counts: list[int] = []
+    for gy in range(grid):
+        y0 = height * gy // grid
+        y1 = height * (gy + 1) // grid
+        for gx in range(grid):
+            x0 = width * gx // grid
+            x1 = width * (gx + 1) // grid
+            counts.append(int(mask[y0:y1, x0:x1].sum()))
+    total = sum(counts)
+    if total < 8:
+        return False
+    occupied = sum(1 for count in counts if count > 0)
+    peak = max(counts) / float(total)
+    return occupied >= 7 and peak < 0.40
