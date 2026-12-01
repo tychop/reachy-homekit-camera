@@ -50,6 +50,10 @@ def handle(runtime_holder: dict, method: str, path: str, body: bytes, query: dic
         payload = _json(body)
         runtime.set_switch(bool(payload.get("on")))
         return 200, {"on": runtime.switch_on}, "application/json"
+    if path == "/api/detection" and method == "POST":
+        payload = _json(body)
+        runtime.set_detection(bool(payload.get("on", True)))
+        return 200, {"on": runtime.detection_on}, "application/json"
     if path == "/api/schema" and method == "POST":
         payload = _json(body)
         try:

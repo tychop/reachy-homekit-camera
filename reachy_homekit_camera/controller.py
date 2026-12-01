@@ -86,6 +86,7 @@ class GuardController:
         self.mask = MotionMask(settings.mask_tail_s)
         self.patrol = Patrol(settings.poses or [], settings.patrol_interval_s)
         self.switch_on = False
+        self.detection_enabled = True
         self.was_guarding = False
         self.motion_until = 0.0
 
@@ -114,6 +115,8 @@ class GuardController:
         doa_rad: float | None = None,
         frame_w: int = 640,
         frame_h: int = 480,
+        bbox: list[int] | None = None,
+        region: str | None = None,
     ) -> Decision:
         settings = self.settings
         schedule_open = settings.schedule.allows(now)
@@ -129,7 +132,10 @@ class GuardController:
         masked = self.mask.active(mono)
         visual = motion_score is not None and motion_score >= settings.threshold()
         speech_hit = bool(speech) and doa_rad is not None
-        detected = (visual or (speech_hit and settings.sound_triggers_motion)) and not masked
+        act = self.detection_enabled
+        if not act:
+            self.motion_until = 0.0
+        detected = act and (visual or (speech_hit and settings.sound_triggers_motion)) and not masked
 
         rising = False
         if not guarding:
@@ -143,8 +149,8 @@ class GuardController:
         if guarding and not masked:
             head = self._choose_head(
                 mono,
-                visual=visual,
-                speech_hit=speech_hit,
+                visual=visual and act,
+                speech_hit=speech_hit and act,
                 cx=cx,
                 cy=cy,
                 doa_rad=doa_rad,
@@ -168,6 +174,9 @@ class GuardController:
             masked=masked,
             head=head,
         )
+        why = _detector_why(decision)
+        if not self.detection_enabled and (visual or speech_hit):
+            why = "detection off"
         self._trace_detector(
             decision,
             motion_score=motion_score,
@@ -175,6 +184,9 @@ class GuardController:
             cy=cy,
             speech=speech_hit,
             doa_rad=doa_rad,
+            bbox=bbox,
+            region=region,
+            why=why,
         )
         return decision
 
@@ -187,7 +199,6 @@ class GuardController:
             return
         if head is None and decision.guarding and fields.get("motion_score") is None and not decision.masked:
             return
-        why = _detector_why(decision)
         try:
             tracer(
                 {
@@ -197,6 +208,9 @@ class GuardController:
                     "cy": fields.get("cy"),
                     "speech": fields.get("speech"),
                     "doa_rad": fields.get("doa_rad"),
+                    "bbox": fields.get("bbox"),
+                    "region": fields.get("region"),
+                    "detection_enabled": self.detection_enabled,
                     "guarding": decision.guarding,
                     "masked": decision.masked,
                     "suppressed": decision.suppressed,
@@ -205,7 +219,7 @@ class GuardController:
                     "yaw_deg": None if head is None else head.yaw_deg,
                     "pitch_deg": None if head is None else head.pitch_deg,
                     "body_yaw_deg": None if head is None else head.body_yaw_deg,
-                    "why": why,
+                    "why": fields.get("why"),
                 }
             )
         except Exception:  # noqa: BLE001

@@ -64,6 +64,7 @@ def test_every_ui_route_is_not_a_422(client):
     body = status.json()
     assert body["ready"] is True
     assert body["homekit"]["pin"] == "321-45-678"
+    assert body["detection"] is True
     assert body["homekit"]["uri"].startswith("X-HM://")
     assert "request" not in status.text
 
@@ -80,6 +81,11 @@ def test_every_ui_route_is_not_a_422(client):
     guard = http.post("/api/guard", json={"on": True})
     assert guard.status_code == 200
     assert guard.json()["on"] is True
+    detection = http.post("/api/detection", json={"on": False})
+    assert detection.status_code == 200
+    assert detection.json()["on"] is False
+    assert http.get("/api/status").json()["detection"] is False
+    http.post("/api/detection", json={"on": True})
 
     schema = http.post(
         "/api/schema",

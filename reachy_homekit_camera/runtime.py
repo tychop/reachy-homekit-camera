@@ -15,7 +15,7 @@ from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_availab
 from reachy_homekit_camera.faces import FaceEncoder, FaceHit, Gallery
 from reachy_homekit_camera.frames import bgr_to_jpeg, scale_bgr, sleep_jpeg
 from reachy_homekit_camera.homekit import make_driver, setup_uri
-from reachy_homekit_camera.motion_detect import compare, prepare
+from reachy_homekit_camera.motion_detect import measure, prepare
 from reachy_homekit_camera.motionlog import MotionLog
 from reachy_homekit_camera.pipeline import Pipeline
 from reachy_homekit_camera.robot import MockRobot, MoveGate
@@ -73,6 +73,9 @@ class Runtime:
         self.switch_state = SwitchState(config.data_dir() / "switch.json")
         self.switch_on = self.switch_state.load()
         self.controller.set_switch(self.switch_on)
+        self.detection_on = self.switch_state.load_detection()
+        self.controller.detection_enabled = self.detection_on
+        self._detection_char = None
         self.mover = MoveGate()
         self._chirp = write_chirp(config.data_dir() / "chirp.wav")
         self.driver = None
@@ -96,6 +99,14 @@ class Runtime:
         self.switch_on = bool(on)
         self.controller.set_switch(self.switch_on)
         self.switch_state.save(self.switch_on)
+
+    def set_detection(self, on: bool) -> None:
+        self.detection_on = bool(on)
+        self.controller.detection_enabled = self.detection_on
+        self.switch_state.save_detection(self.detection_on)
+        char = self._detection_char
+        if char is not None and bool(char.value) != self.detection_on:
+            char.set_value(self.detection_on)
 
     def wake_for_enroll(self) -> None:
         self._enroll_until = time.monotonic() + self.config.guard.enroll_wake_s
@@ -203,6 +214,7 @@ class Runtime:
             "mock": self.mock,
             "guarding": view.get("guarding", False),
             "switch": self.switch_on,
+            "detection": self.detection_on,
             "schedule_open": view.get("schedule_open", False),
             "motion": view.get("motion", False),
             "suppressed": view.get("suppressed", False),
@@ -249,6 +261,8 @@ class Runtime:
         frame = None
         score = None
         cx = cy = None
+        bbox = None
+        region = None
         if want_video:
             raw = self.robot.get_frame()
             if raw is not None:
@@ -256,7 +270,14 @@ class Runtime:
                 self.latest_frame = frame
                 self.latest_jpeg = bgr_to_jpeg(frame)
                 gray = prepare(frame)
-                score, cx, cy = compare(self._prev, gray)
+                view = measure(
+                    self._prev,
+                    gray,
+                    step=4,
+                    frame_height=frame.shape[0],
+                    frame_width=frame.shape[1],
+                )
+                score, cx, cy, bbox, region = view.score, view.cx, view.cy, view.bbox, view.region
                 self._prev = gray
             else:
                 self.latest_frame = None
@@ -281,6 +302,8 @@ class Runtime:
             doa_rad=angle,
             frame_w=self.config.camera.width,
             frame_h=self.config.camera.height,
+            bbox=bbox,
+            region=region,
         )
         if want_video and self._asleep:
             self._asleep = False
@@ -302,6 +325,19 @@ class Runtime:
             self._motion_published = decision.motion_latched
             self.camera.publish_motion(decision.motion_latched)
         if decision.motion_rising:
+            thumb = self._save_event_jpeg(frame, bbox) if frame is not None else None
+            self.motion.note(
+                {
+                    "kind": "detection",
+                    "motion_score": score,
+                    "cx": cx,
+                    "cy": cy,
+                    "bbox": bbox,
+                    "region": region,
+                    "thumbnail": thumb,
+                },
+                f"detection score={score} region={region} bbox={bbox} image={thumb}",
+            )
             self._alert(mono, frame, decision)
         with self._lock:
             self.decision_view = {
@@ -311,6 +347,34 @@ class Runtime:
                 "suppressed": decision.suppressed,
                 "masked": decision.masked,
             }
+
+    def _save_event_jpeg(self, frame, bbox: list[int] | None) -> str | None:
+        try:
+            crop = frame
+            if bbox:
+                x, y, width, height = bbox
+                y0 = max(0, y - height // 5)
+                x0 = max(0, x - width // 5)
+                y1 = min(frame.shape[0], y + height + height // 5)
+                x1 = min(frame.shape[1], x + width + width // 5)
+                if y1 > y0 and x1 > x0:
+                    crop = frame[y0:y1, x0:x1]
+            side = max(crop.shape[0], crop.shape[1], 1)
+            if side > 160:
+                scale = 160 / side
+                crop = scale_bgr(crop, max(1, int(crop.shape[1] * scale)), max(1, int(crop.shape[0] * scale)))
+            directory = self.config.data_dir() / "events"
+            directory.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(ZoneInfo("UTC")).strftime("%Y%m%dT%H%M%S%f")
+            path = directory / f"{stamp}.jpg"
+            path.write_bytes(bgr_to_jpeg(crop, quality=55))
+            files = sorted(directory.glob("*.jpg"))
+            for old in files[:-50]:
+                old.unlink(missing_ok=True)
+            return str(path)
+        except Exception:  # noqa: BLE001
+            log.exception("Saving the detection thumbnail failed")
+            return None
 
     def _sample_loop(self) -> None:
         while not self.stop.wait(0.2):

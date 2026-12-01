@@ -123,12 +123,19 @@ class ReachyCamera(Camera):
 class GuardSwitch(Accessory):
     category = CATEGORY_SWITCH
 
-    def __init__(self, driver, display_name: str, on_change: Callable[[bool], None], initial: bool = False) -> None:
+    def __init__(
+        self,
+        driver,
+        display_name: str,
+        on_change: Callable[[bool], None],
+        initial: bool = False,
+        model: str = "Guard switch",
+    ) -> None:
         super().__init__(driver, display_name)
         service = self.add_preload_service("Switch")
         self.on_char = service.configure_char("On", value=bool(initial), setter_callback=self._set)
         self._on_change = on_change
-        _stamp(self, "Guard switch")
+        _stamp(self, model)
 
     def _set(self, value, *args, **kwargs) -> None:
         self._on_change(bool(value))
@@ -255,8 +262,17 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
             runtime.set_switch,
             initial=runtime.switch_on,
         )
+        detection = GuardSwitch(
+            driver,
+            runtime.config.homekit.detection_name,
+            runtime.set_detection,
+            initial=runtime.detection_on,
+            model="Detection switch",
+        )
         root.add_accessory(camera)
         root.add_accessory(switch)
+        root.add_accessory(detection)
+        runtime._detection_char = detection.on_char
         _stamp(root, "Reachy Guard")
     else:
         root = camera
@@ -266,9 +282,16 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
             value=runtime.switch_on,
             setter_callback=lambda value, *a, **k: runtime.set_switch(bool(value)),
         )
+        detection_service = camera.add_preload_service("Switch")
+        runtime._detection_char = detection_service.configure_char(
+            "On",
+            value=runtime.detection_on,
+            setter_callback=lambda value, *a, **k: runtime.set_detection(bool(value)),
+        )
     driver.add_accessory(root)
     if switch is not None:
         switch.on_char.set_value(runtime.switch_on, should_notify=False)
+        runtime._detection_char.set_value(runtime.detection_on, should_notify=False)
     runtime.homekit_root = root
     runtime.driver = driver
     return driver, camera, switch

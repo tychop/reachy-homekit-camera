@@ -74,6 +74,12 @@ function render(status) {
   const button = $("guard");
   button.setAttribute("aria-pressed", status.switch ? "true" : "false");
   button.textContent = status.switch ? "Aan" : "Uit";
+  const detection = $("detection");
+  if (detection) {
+    const on = status.detection !== false;
+    detection.setAttribute("aria-pressed", on ? "true" : "false");
+    detection.textContent = on ? "On" : "Off";
+  }
   $("caption").textContent = status.guarding
     ? "Guard on: patrol, motion, and recording."
     : "Guard off. Live view stays on; patrol and recording do not.";
@@ -138,6 +144,12 @@ function render(status) {
 $("guard").addEventListener("click", async () => {
   const on = $("guard").getAttribute("aria-pressed") !== "true";
   try { await api("/api/guard", { method: "POST", body: JSON.stringify({ on }) }); }
+  catch (error) { showError(error); }
+});
+
+$("detection").addEventListener("click", async () => {
+  const on = $("detection").getAttribute("aria-pressed") !== "true";
+  try { await api("/api/detection", { method: "POST", body: JSON.stringify({ on }) }); }
   catch (error) { showError(error); }
 });
 
