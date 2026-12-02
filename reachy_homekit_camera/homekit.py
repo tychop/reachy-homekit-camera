@@ -39,6 +39,12 @@ from reachy_homekit_camera.homekit_access import AccessLog, install as install_a
 log = logging.getLogger("reachy_guard.homekit")
 
 
+# Sizes written in SupportedVideoRecordingConfiguration. The live RTP stream stays 640x480@8.
+RECORDING_VIDEO_SIZES: tuple[tuple[int, int, int], ...] = (
+    (1280, 720, 15),
+)
+
+
 def camera_options(runtime) -> dict:
     camera = runtime.config.camera
     ip = runtime.advertise_ip
@@ -80,25 +86,15 @@ class ReachyCamera(Camera):
         for item in video:
             item.bitrate_kbps = self._bitrate
             item.iframe_interval_ms = max(500, self._fragment_ms)
-            # HomeKit Secure Video only picks a recording configuration when the camera offers what the
-            # specification requires: H.264 at 1920x1080 and 1280x720, at 15 fps and at 24 or 30 fps
-            # (Baseline, Main and High, levels 3.1 to 4.0). A camera that only offers its own small stream
-            # (here 640x480 at 8 fps) is accepted by the Home app but never selected by the hub, so there
-            # is no recording and no activity notification. The real stream stays as it is.
+            # Every advertised recording resolution must use 15 or 24/30 fps. 1080p@15 made the
+            # on-demand encode take about one core, so the offer is only 1280x720@15: the next
+            # size a Home hub actually selects, at less than half the pixels. 320x240, 640x480,
+            # 720p@30 and 1080p stay out unless a hub refuses to write a selected configuration
+            # without them. Do not offer the live 640x480@8 size here; the hub rejects that and
+            # then never selects a recording configuration.
             item.profile = [VIDEO_CODEC_PARAM_PROFILE_ID_TYPES[name][0] for name in ("BASELINE", "MAIN", "HIGH")]
             item.level = [VIDEO_CODEC_PARAM_LEVEL_TYPES[name][0] for name in ("TYPE3_1", "TYPE3_2", "TYPE4_0")]
-            # Every advertised recording resolution must use 15 or 24/30 fps. Working HAP-NodeJS
-            # cameras (homebridge-camera-ffmpeg, Scrypted) offer 320x240@15 (Apple Watch), 640x480@30,
-            # and 1280x720 / 1920x1080 at 15 and 30. Our live stream is 640x480@8; offering that
-            # here is rejected by the hub, which then never writes SelectedCameraRecordingConfiguration.
-            item.attributes = [
-                VideoAttributes(320, 240, 15),
-                VideoAttributes(640, 480, 30),
-                VideoAttributes(1280, 720, 15),
-                VideoAttributes(1280, 720, 30),
-                VideoAttributes(1920, 1080, 15),
-                VideoAttributes(1920, 1080, 30),
-            ]
+            item.attributes = [VideoAttributes(w, h, fps) for w, h, fps in RECORDING_VIDEO_SIZES]
         if self.runtime.audio_enabled:
             # Exactly what the always-on AAC encoder produces: AAC-LC, mono, 32 kHz (see audio.AAC_SAMPLE_RATE).
             audio = [

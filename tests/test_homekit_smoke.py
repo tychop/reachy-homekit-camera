@@ -102,17 +102,14 @@ def test_recording_offers_what_homekit_secure_video_requires(tmp_path, monkeypat
         raw = camera.get_service("CameraRecordingManagement").get_characteristic("SupportedVideoRecordingConfiguration").value
         video = hksv.decode_supported_video(base64_to_bytes(raw))
         offered = {(a.width, a.height, a.frame_rate) for item in video for a in item.attributes}
-        # The hub only selects a recording configuration when these are offered, all at 15 or 30 fps.
-        assert offered == {
-            (320, 240, 15),
-            (640, 480, 30),
-            (1280, 720, 15),
-            (1280, 720, 30),
-            (1920, 1080, 15),
-            (1920, 1080, 30),
-        }
+        from reachy_homekit_camera.homekit import RECORDING_VIDEO_SIZES
+
+        # The live 640x480@8 stream is not offered for recordings; the hub rejects that size.
+        assert offered == set(RECORDING_VIDEO_SIZES)
+        assert offered == {(1280, 720, 15)}
         assert all(fps in {15, 30} for _, _, fps in offered)
         assert (640, 480, 8) not in offered
+        assert (1920, 1080, 15) not in offered
         assert len(video[0].profile) == 3 and len(video[0].level) == 3
         general = hksv.SupportedRecordingConfiguration.decode(
             base64_to_bytes(
