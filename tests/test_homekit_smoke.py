@@ -180,3 +180,87 @@ def test_default_is_a_standalone_camera_with_its_own_identity(tmp_path, monkeypa
         assert setup_uri(driver.accessory).startswith("X-HM://")
     finally:
         driver.loop.close()
+
+
+def test_recording_characteristic_reads_and_writes_are_logged(tmp_path, monkeypatch):
+    import json
+
+    from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
+    from pyhap.util import base64_to_bytes, to_hap_json
+
+    from reachy_homekit_camera import homekit_access
+
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    driver, camera, _switch = make_driver(runtime)
+    try:
+        service = camera.get_service("CameraRecordingManagement")
+        video = service.get_characteristic("SupportedVideoRecordingConfiguration")
+        selected = service.get_characteristic("SelectedCameraRecordingConfiguration")
+        active = service.get_characteristic("Active")
+        video_iid = camera.iid_manager.get_iid(video)
+        selected_iid = camera.iid_manager.get_iid(selected)
+        active_iid = camera.iid_manager.get_iid(active)
+
+        # The value put on the wire is the stored base64 string, not a second encoding of it.
+        payload = json.loads(to_hap_json({"value": video.value}))
+        assert payload["value"] == video.value
+        raw = base64_to_bytes(payload["value"])
+        assert raw[:1] == b"\x01" and not homekit_access.describe_value(video.value)["double_encoded"]
+
+        token = homekit_access.set_client(("203.0.113.10", 51000), "11111111-2222-3333-4444-555555555555")
+        try:
+            driver.get_characteristics([f"1.{video_iid}"])
+            driver.get_accessories()
+            driver.set_characteristics(
+                {HAP_REPR_CHARS: [{HAP_REPR_AID: 1, HAP_REPR_IID: active_iid, HAP_REPR_VALUE: 1}]},
+                ("203.0.113.10", 51000),
+            )
+            # A write is logged even when the new value is only observed by the wrapper,
+            # before HAP-python tries to decode a real configuration.
+            camera.access_log.note(
+                "write",
+                "CameraRecordingManagement",
+                "SelectedCameraRecordingConfiguration",
+                "AQID",
+                host="203.0.113.10",
+                pairing="11111111-2222-3333-4444-555555555555",
+            )
+        finally:
+            homekit_access._current_client.reset(token)
+
+        status = camera.hksv_status()["access"]
+        assert status["reads"]["CameraRecordingManagement.SupportedVideoRecordingConfiguration"] == 2
+        assert status["writes"]["CameraRecordingManagement.Active"] == 1
+        assert status["writes"]["CameraRecordingManagement.SelectedCameraRecordingConfiguration"] == 1
+        events = camera.access_log.events
+        video_reads = [item for item in events if item["characteristic"] == "SupportedVideoRecordingConfiguration"]
+        assert {item["via"] for item in video_reads} == {"characteristics", "accessories"}
+        assert all(item["host"] == "203.0.113.10" for item in events)
+        assert all(item["pairing"] == "11111111-2222-3333-4444-555555555555" for item in events)
+        assert any(item["action"] == "write" and item["characteristic"] == "SelectedCameraRecordingConfiguration" for item in events)
+        # The accessories snapshot also includes the other recording TLVs.
+        assert "CameraRecordingManagement.SupportedCameraRecordingConfiguration" in status["reads"]
+        assert "CameraOperatingMode.HomeKitCameraActive" in status["reads"]
+        assert "DataStreamTransportManagement.SupportedDataStreamTransportConfiguration" in status["reads"]
+        runtime.camera = camera
+        view = runtime.status()
+        assert view["homekit"]["recording"]["access"]["reads"]
+    finally:
+        driver.loop.close()
+
+
+def test_describe_value_detects_a_double_encoded_tlv():
+    from pyhap.util import to_base64_str
+
+    from reachy_homekit_camera.homekit_access import describe_value
+
+    raw = bytes.fromhex("01 0e 01 01 00 02 09 01 01 01 02 01 00 03 01 03")
+    once = to_base64_str(raw)
+    twice = to_base64_str(once.encode())
+    ok = describe_value(once)
+    bad = describe_value(twice)
+    assert ok["kind"] == "tlv8" and ok["decoded_ok"] and not ok["double_encoded"] and ok["bytes"] == len(raw)
+    assert bad["double_encoded"] is True and bad["kind"] == "tlv8"
+    assert describe_value(1)["kind"] == "number"
+    assert describe_value(True)["prefix"] == "True"

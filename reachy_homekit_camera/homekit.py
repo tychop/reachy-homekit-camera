@@ -34,6 +34,7 @@ from pyhap.hksv_recording import (
 )
 
 from reachy_homekit_camera import __version__
+from reachy_homekit_camera.homekit_access import AccessLog, install as install_access_log
 
 log = logging.getLogger("reachy_guard.homekit")
 
@@ -67,6 +68,7 @@ class ReachyCamera(Camera):
         self._bitrate = int(runtime.config.camera.bitrate_kbps)
         self.last_motion_push: dict | None = None
         self.recording_sessions = 0
+        self.access_log = AccessLog()
         super().__init__(options, driver, display_name)
         _stamp(self, "Reachy Mini Wireless")
 
@@ -199,6 +201,7 @@ class ReachyCamera(Camera):
             "motion_value": bool(self._motion_detected_char.value) if self._motion_detected_char else False,
             "last_motion_push": self.last_motion_push,
             "recording_sessions": self.recording_sessions,
+            "access": self.access_log.as_dict(),
         }
 
     def recording_configuration_selected(self, configuration) -> None:
@@ -434,6 +437,7 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
         switch.on_char.set_value(runtime.switch_on, should_notify=False)
         runtime._detection_char.set_value(runtime.detection_on, should_notify=False)
     _announce_recording_changes(driver, camera, runtime)
+    install_access_log(driver, camera)
     runtime.homekit_root = root
     runtime.driver = driver
     return driver, camera, switch
