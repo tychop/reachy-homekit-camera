@@ -12,10 +12,11 @@ import asyncio
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Callable
 
-from pyhap.accessory import Accessory, Bridge
+from pyhap.accessory import Accessory, Bridge, get_topic
 from pyhap.accessory_driver import AccessoryDriver
 from pyhap.camera import (
     VIDEO_CODEC_PARAM_LEVEL_TYPES,
@@ -25,6 +26,7 @@ from pyhap.camera import (
 from pyhap.const import CATEGORY_SWITCH
 from pyhap.hds_recording import RecordingPacket
 from pyhap.hksv_recording import (
+    VideoAttributes,
     AudioCodecConfiguration,
     AudioCodecType,
     AudioSampleRate,
@@ -63,6 +65,8 @@ class ReachyCamera(Camera):
         self._prebuffer_ms = int(runtime.config.camera.prebuffer_s * 1000)
         self._fragment_ms = int(runtime.config.camera.fragment_s * 1000)
         self._bitrate = int(runtime.config.camera.bitrate_kbps)
+        self.last_motion_push: dict | None = None
+        self.recording_sessions = 0
         super().__init__(options, driver, display_name)
         _stamp(self, "Reachy Mini Wireless")
 
@@ -73,8 +77,16 @@ class ReachyCamera(Camera):
         for item in video:
             item.bitrate_kbps = self._bitrate
             item.iframe_interval_ms = max(500, self._fragment_ms)
-            item.profile = [VIDEO_CODEC_PARAM_PROFILE_ID_TYPES["BASELINE"][0]]
-            item.level = [VIDEO_CODEC_PARAM_LEVEL_TYPES["TYPE3_1"][0]]
+            # HomeKit Secure Video only picks a recording configuration when the camera offers what the
+            # specification requires: H.264 at 1920x1080 and 1280x720, at 15 fps and at 24 or 30 fps
+            # (Baseline, Main and High, levels 3.1 to 4.0). A camera that only offers its own small stream
+            # (here 640x480 at 8 fps) is accepted by the Home app but never selected by the hub, so there
+            # is no recording and no activity notification. The real stream stays as it is.
+            item.profile = [VIDEO_CODEC_PARAM_PROFILE_ID_TYPES[name][0] for name in ("BASELINE", "MAIN", "HIGH")]
+            item.level = [VIDEO_CODEC_PARAM_LEVEL_TYPES[name][0] for name in ("TYPE3_1", "TYPE3_2", "TYPE4_0")]
+            own = list(item.attributes)
+            required = [VideoAttributes(w, h, fps) for (w, h) in ((1920, 1080), (1280, 720)) for fps in (15, 30)]
+            item.attributes = required + [a for a in own if (a.width, a.height) not in {(1920, 1080), (1280, 720)}]
         if self.runtime.audio_enabled:
             # Exactly what the always-on AAC encoder produces: AAC-LC, mono, 16 kHz.
             audio = [
@@ -111,6 +123,8 @@ class ReachyCamera(Camera):
             return False
 
     async def handle_recording_stream(self, stream_id: int):
+        self.recording_sessions += 1
+        log.info("The Home hub opened recording stream %s (session %d)", stream_id, self.recording_sessions)
         pipeline = self.runtime.pipeline
         init = None
         preroll: list[bytes] = []
@@ -140,9 +154,68 @@ class ReachyCamera(Camera):
     def publish_motion(self, detected: bool) -> None:
         loop = getattr(self.driver, "loop", None)
         if loop is not None and loop.is_running():
-            loop.call_soon_threadsafe(self.set_motion_detected, bool(detected))
+            loop.call_soon_threadsafe(self._push_motion, bool(detected))
             return
-        self.set_motion_detected(bool(detected))
+        self._push_motion(bool(detected))
+
+    def _push_motion(self, detected: bool) -> None:
+        """Flip MotionDetected and log who was subscribed to hear about it."""
+
+        self.set_motion_detected(detected)
+        status = self.hksv_status()
+        self.last_motion_push = {
+            "detected": detected,
+            "at": time.time(),
+            "subscribers": status["motion_subscribers"],
+        }
+        log.info(
+            "HomeKit motion %s pushed to %d subscribed controller(s); recording active=%s configured=%s camera on=%s",
+            "TRUE" if detected else "false",
+            status["motion_subscribers"],
+            status["recording_active"],
+            status["recording_configured"],
+            status["camera_active"],
+        )
+
+    def hksv_status(self) -> dict:
+        """What the Home hub did with this camera, for /api/status and the log."""
+
+        subscribers: list[str] = []
+        try:
+            char = self._motion_detected_char
+            iid = self.iid_manager.get_iid(char) if char is not None else None
+            if iid is not None and self.aid is not None:
+                topic = get_topic(self.aid, iid)
+                subscribers = sorted({str(addr[0]) for addr in self.driver.topics.get(topic, ())})
+        except Exception:  # noqa: BLE001 - diagnostics must never break the tick
+            log.debug("Could not read the motion subscribers", exc_info=True)
+        return {
+            "recording_active": bool(self.recording_active),
+            "recording_configured": self.selected_recording_configuration is not None,
+            "camera_active": bool(self.homekit_camera_active),
+            "hub_connections": int(self.recording_connection_count),
+            "motion_subscribers": len(subscribers),
+            "motion_subscriber_hosts": subscribers,
+            "motion_value": bool(self._motion_detected_char.value) if self._motion_detected_char else False,
+            "last_motion_push": self.last_motion_push,
+            "recording_sessions": self.recording_sessions,
+        }
+
+    def recording_configuration_selected(self, configuration) -> None:
+        try:
+            video = configuration.video
+            chosen = ", ".join(f"{a.width}x{a.height}@{a.frame_rate}" for a in video.attributes)
+        except Exception:  # noqa: BLE001
+            chosen = "unknown"
+        log.info("The Home hub selected a recording configuration: video %s", chosen)
+
+    def recording_state_changed(self) -> None:
+        log.info(
+            "Home recording settings changed: recording active=%s, camera on=%s, audio=%s",
+            self.recording_active,
+            self.homekit_camera_active,
+            self.recording_audio_active,
+        )
 
 
 class GuardSwitch(Accessory):
@@ -266,6 +339,29 @@ def _load_or_create_pairing(runtime) -> tuple[str, str]:
     return pin, setup_id
 
 
+def _announce_recording_changes(driver, camera, runtime) -> None:
+    """Bump the HomeKit configuration number when the offered recordings changed.
+
+    HAP-python leaves the configuration number alone when only characteristic values change, and the
+    supported recording configurations are values. The Home hub caches what it read, so after an
+    update that changes them (audio in 0.1.12, the required resolutions in 0.1.14) it would keep judging
+    the old offer and never select a recording configuration. A new number makes it read the camera again.
+    """
+
+    marker = runtime.config.data_dir() / "recording-offer.sha"
+    try:
+        current = camera._supported_recording_hash()  # noqa: SLF001 - no public accessor
+        previous = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+        if current == previous:
+            return
+        driver.state.increment_config_version()
+        driver.persist()
+        marker.write_text(current + "\n", encoding="utf-8")
+        log.info("The recording offer changed: HomeKit configuration number is now %s", driver.state.config_version)
+    except Exception:  # noqa: BLE001 - never stop the camera for this
+        log.warning("Could not announce the recording offer", exc_info=True)
+
+
 def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | None]:
     pin, setup_id = _load_or_create_pairing(runtime)
     driver = AccessoryDriver(
@@ -317,6 +413,7 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
     if switch is not None:
         switch.on_char.set_value(runtime.switch_on, should_notify=False)
         runtime._detection_char.set_value(runtime.detection_on, should_notify=False)
+    _announce_recording_changes(driver, camera, runtime)
     runtime.homekit_root = root
     runtime.driver = driver
     return driver, camera, switch

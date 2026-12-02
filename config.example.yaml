@@ -51,14 +51,14 @@ schedule:
 # The sweep while nobody is in view. Set enabled: false to use patrol.poses instead.
 scan:
   enabled: true
-  yaw_min_deg: -120
-  yaw_max_deg: 120
-  step_deg: 40
+  yaw_min_deg: -90
+  yaw_max_deg: 90
+  step_deg: 30
   pitches_deg: [0, 8, -4]
   speed_deg_s: 30
   dwell_s: 3
   body_follow: true
-  body_limit_deg: 110
+  body_limit_deg: 90
   body_follow_deg: 30
 
 person:

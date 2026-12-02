@@ -60,3 +60,69 @@ def test_camera_advertises_aac_lc_recording_audio_and_opus_live_audio(tmp_path, 
         assert options["recording_audio"] is True
     finally:
         driver.loop.close()
+
+
+def test_motion_event_reaches_a_subscribed_controller_and_is_reported(tmp_path, monkeypatch):
+    from pyhap.accessory import get_topic
+
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    driver, camera, _switch = make_driver(runtime)
+    try:
+        sent = []
+        monkeypatch.setattr(driver, "async_send_event", lambda topic, data, sender, immediate: sent.append((topic, data)))
+        topic = get_topic(camera.aid, camera.iid_manager.get_iid(camera._motion_detected_char))
+        status = camera.hksv_status()
+        assert status["motion_subscribers"] == 0 and status["recording_active"] is False
+        assert status["recording_configured"] is False and status["camera_active"] is True
+        # Without a subscriber nothing is sent (the hub has not asked for motion events).
+        camera._push_motion(True)
+        assert sent == [] and camera.last_motion_push["subscribers"] == 0
+        camera._push_motion(False)
+        # A hub that subscribes gets the event.
+        driver.async_subscribe_client_topic(("203.0.113.9", 51000), topic, True)
+        assert camera.hksv_status()["motion_subscribers"] == 1
+        assert camera.hksv_status()["motion_subscriber_hosts"] == ["203.0.113.9"]
+        camera.publish_motion(True)
+        assert [item[0] for item in sent] == [topic]
+        assert sent[0][1]["value"] is True
+        assert camera.last_motion_push["detected"] is True and camera.last_motion_push["subscribers"] == 1
+        assert runtime.status()["homekit"]["recording"] is None or "recording_active" in runtime.status()["homekit"]["recording"]
+    finally:
+        driver.loop.close()
+
+
+def test_recording_offers_what_homekit_secure_video_requires(tmp_path, monkeypatch):
+    import pyhap.hksv_recording as hksv
+
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    driver, camera, _switch = make_driver(runtime)
+    try:
+        raw = camera.get_service("CameraRecordingManagement").get_characteristic("SupportedVideoRecordingConfiguration").value
+        video = hksv.decode_supported_video(base64_to_bytes(raw))
+        offered = {(a.width, a.height, a.frame_rate) for item in video for a in item.attributes}
+        # The hub only selects a recording configuration when these are offered.
+        assert {(1920, 1080, 15), (1920, 1080, 30), (1280, 720, 15), (1280, 720, 30)} <= offered
+        assert len(video[0].profile) == 3 and len(video[0].level) == 3
+    finally:
+        driver.loop.close()
+
+
+def test_changed_recording_offer_bumps_the_homekit_configuration_number_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    versions = []
+    for _ in range(3):
+        driver, _camera, _switch = make_driver(runtime)
+        versions.append(driver.state.config_version)
+        driver.loop.close()
+    assert versions[1] == versions[0]  # unchanged offer, unchanged number
+    assert versions[2] == versions[0]
+    (tmp_path / "recording-offer.sha").write_text("old\n")
+    driver, _camera, _switch = make_driver(runtime)
+    try:
+        assert driver.state.config_version == versions[0] + 1
+        assert (tmp_path / "recording-offer.sha").read_text().strip() != "old"
+    finally:
+        driver.loop.close()

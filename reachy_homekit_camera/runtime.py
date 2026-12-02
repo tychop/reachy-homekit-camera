@@ -276,6 +276,7 @@ class Runtime:
                 "port": self.config.homekit.port,
                 "error": self.homekit_error,
                 "bridge": self.config.homekit.bridge,
+                "recording": self._hksv_status(),
             },
             "advertise_ip": self.advertise_ip,
             "sensitivity": self.config.camera.sensitivity,
@@ -283,6 +284,14 @@ class Runtime:
             "timezone": self.config.schedule.timezone,
             "web_port": self.config.web.port,
         }
+
+    def _hksv_status(self) -> dict | None:
+        if self.camera is None or not hasattr(self.camera, "hksv_status"):
+            return None
+        try:
+            return self.camera.hksv_status()
+        except Exception:  # noqa: BLE001
+            return None
 
     def _loop(self) -> None:
         period = 1.0 / max(1, self.config.camera.fps)

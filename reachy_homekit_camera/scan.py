@@ -18,15 +18,15 @@ from reachy_homekit_camera.patrol import Pose
 @dataclass
 class ScanConfig:
     enabled: bool = True
-    yaw_min_deg: float = -120.0
-    yaw_max_deg: float = 120.0
-    step_deg: float = 40.0
+    yaw_min_deg: float = -90.0
+    yaw_max_deg: float = 90.0
+    step_deg: float = 30.0
     pitches_deg: tuple[float, ...] = (0.0, 8.0, -4.0)
     speed_deg_s: float = 30.0
     dwell_s: float = 3.0
     min_move_s: float = 0.8
     body_follow: bool = True
-    body_limit_deg: float = 110.0
+    body_limit_deg: float = 90.0
     body_follow_deg: float = 30.0
 
 

@@ -50,16 +50,18 @@ def guard(switch: bool = True, **kwargs) -> GuardController:
 
 
 def test_scan_covers_the_full_range_and_comes_back():
-    config = ScanConfig(yaw_min_deg=-120, yaw_max_deg=120, step_deg=40)
-    assert scan_stops(config) == [-120, -80, -40, 0, 40, 80, 120]
+    config = ScanConfig()
+    assert (config.yaw_min_deg, config.yaw_max_deg, config.body_limit_deg) == (-90, 90, 90)
+    assert scan_stops(config) == [-90, -60, -30, 0, 30, 60, 90]
     poses = scan_poses(config)
     yaws = [pose.yaw_deg for pose in poses]
-    assert yaws == [-120, -80, -40, 0, 40, 80, 120, 80, 40, 0, -40, -80]
+    assert yaws == [-90, -60, -30, 0, 30, 60, 90, 60, 30, 0, -30, -60]
     assert {pose.pitch_deg for pose in poses} == {0.0, 8.0, -4.0}
     assert all(pose.hold_s == 3.0 for pose in poses)
-    # 40° at 30°/s is 1.33 s; the body turns with the head, inside its limit.
-    assert poses[1].duration_s == pytest.approx(40 / 30)
-    assert poses[-1].body_yaw_deg == -80 and poses[0].body_yaw_deg == -110
+    # 30° at 30°/s is 1 s; the body turns with the head, inside its limit.
+    assert poses[1].duration_s == pytest.approx(1.0)
+    assert poses[-1].body_yaw_deg == -60 and poses[0].body_yaw_deg == -90
+    assert max(abs(pose.body_yaw_deg) for pose in poses) <= 90
 
 
 def test_a_long_turn_is_slowed_down_to_the_scan_speed():
@@ -72,9 +74,9 @@ def test_a_long_turn_is_slowed_down_to_the_scan_speed():
 def test_resume_continues_from_the_nearest_stop():
     patrol = Patrol(scan_poses(ScanConfig()), 0.0)
     patrol.next_mono = 99.0
-    patrol.resume_near(10.0, 75.0)
+    patrol.resume_near(10.0, 70.0)
     pose = patrol.due(10.0)
-    assert pose is not None and pose.yaw_deg == 80
+    assert pose is not None and pose.yaw_deg == 60
     assert patrol.due(10.1) is None
 
 
@@ -89,7 +91,7 @@ def test_scan_moves_on_after_each_dwell_instead_of_staying():
             yaws.append(decision.head.yaw_deg)
         mono += 0.125
     assert len(yaws) >= 10
-    assert min(yaws) <= -80 and max(yaws) >= 80
+    assert min(yaws) <= -60 and max(yaws) >= 60 and -91 < min(yaws) and max(yaws) < 91
 
 
 # --- tracking --------------------------------------------------------------
@@ -141,7 +143,7 @@ def test_scanning_resumes_after_the_person_is_gone():
         mono += 0.25
     assert heads and heads[0][1] == "pose"
     assert heads[0][0] >= 14.0  # only after lost_s (4 s) without a sighting
-    assert heads[0][2] == -40  # the stop nearest to where the head was
+    assert heads[0][2] == -30  # the stop nearest to where the head was
 
 
 def test_finding_the_same_person_back_soon_follows_without_a_new_event():
@@ -156,8 +158,31 @@ def test_finding_the_same_person_back_soon_follows_without_a_new_event():
     assert not again.motion_rising  # within track.repeat_s (60 s) of the last person event
     for step in range(40):
         controller.tick(NOW, 31.0 + step * 0.25, person=None, person_analysed_mono=30.9 + step * 0.25, head_yaw=0.0)
-    late = controller.tick(NOW, 80.0, person=sighting(0.6, 0.0, 79.9), person_analysed_mono=79.9, head_yaw=0.0)
+    late = controller.tick(NOW, 100.0, person=sighting(0.6, 0.0, 99.9), person_analysed_mono=99.9, head_yaw=0.0)
     assert late.person_acquired and late.motion_rising
+
+
+def test_motion_stays_on_for_a_visit_and_is_not_a_burst_of_short_pulses():
+    controller = guard()
+    latched = []
+    mono = 10.0
+    first = controller.tick(NOW, mono, person=sighting(0.0, 0.0, 9.9), person_analysed_mono=9.9, head_yaw=0.0)
+    assert first.motion_rising
+    latched.append(first.motion_latched)
+    # The detector drops the person for a few seconds, then finds them again: still one visit.
+    for step in range(1, 120):
+        mono = 10.0 + step * 0.25
+        seen = step < 8 or step > 20  # gap of about 3 s
+        person = sighting(0.0, 0.0, mono - 0.1) if seen else None
+        decision = controller.tick(NOW, mono, person=person, person_analysed_mono=mono - 0.1, head_yaw=0.0)
+        assert not decision.motion_rising
+        latched.append(decision.motion_latched)
+    assert all(latched[:100])  # no false pulse in between
+    # After the visit the motion falls back once the hold has passed.
+    for step in range(200):
+        mono += 0.25
+        decision = controller.tick(NOW, mono, person=None, person_analysed_mono=mono - 0.1, head_yaw=0.0)
+    assert not decision.motion_latched
 
 
 def test_person_does_not_notify_when_guard_is_off_and_the_schedule_is_closed():
@@ -174,10 +199,10 @@ def test_detection_off_ignores_people():
 
 
 def test_split_yaw_moves_the_body_only_for_big_turns():
-    scan = ScanConfig(body_follow_deg=30, body_limit_deg=110, yaw_min_deg=-120, yaw_max_deg=120)
+    scan = ScanConfig(body_follow_deg=30, body_limit_deg=90, yaw_min_deg=-90, yaw_max_deg=90)
     assert split_yaw(20.0, 0.0, scan) == (20.0, None)
     assert split_yaw(70.0, 0.0, scan) == (70.0, 70.0)
-    assert split_yaw(200.0, 0.0, scan) == (120.0, 110.0)
+    assert split_yaw(200.0, 0.0, scan) == (90.0, 90.0)
 
 
 # --- sound -----------------------------------------------------------------

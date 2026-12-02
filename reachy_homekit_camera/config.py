@@ -328,15 +328,15 @@ def _scan(raw: dict) -> ScanConfig:
         raise ConfigError(f"Invalid scan.pitches_deg: {pitches}") from exc
     return ScanConfig(
         enabled=bool(raw.get("enabled", True)),
-        yaw_min_deg=max(-150.0, min(150.0, _num(raw, "yaw_min_deg", -120.0))),
-        yaw_max_deg=max(-150.0, min(150.0, _num(raw, "yaw_max_deg", 120.0))),
-        step_deg=max(5.0, _num(raw, "step_deg", 40.0)),
+        yaw_min_deg=max(-150.0, min(150.0, _num(raw, "yaw_min_deg", -90.0))),
+        yaw_max_deg=max(-150.0, min(150.0, _num(raw, "yaw_max_deg", 90.0))),
+        step_deg=max(5.0, _num(raw, "step_deg", 30.0)),
         pitches_deg=pitch_list,
         speed_deg_s=max(5.0, min(90.0, _num(raw, "speed_deg_s", 30.0))),
         dwell_s=max(0.5, _num(raw, "dwell_s", 3.0)),
         min_move_s=max(0.3, _num(raw, "min_move_s", 0.8)),
         body_follow=bool(raw.get("body_follow", True)),
-        body_limit_deg=max(0.0, min(150.0, _num(raw, "body_limit_deg", 110.0))),
+        body_limit_deg=max(0.0, min(150.0, _num(raw, "body_limit_deg", 90.0))),
         body_follow_deg=max(5.0, min(60.0, _num(raw, "body_follow_deg", 30.0))),
     )
 

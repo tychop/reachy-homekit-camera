@@ -257,19 +257,28 @@ class GuardController:
         )
         # Sound turns the head, but never raises a HomeKit or detection event.
         rising = False
+        person_now = notify and notify_why == "person"
         if not notify:
             if not guarding or not act:
                 self.motion_until = 0.0
-        elif mono >= self.motion_until and (notify_why != "person" or acquired):
-            # A person raises one event when first seen, not one per hold period while tracked,
-            # and not again when the same person is found back within track.repeat_s.
+        elif person_now:
+            # One visit is one HomeKit event. While the person stays around, the motion stays on and
+            # its hold is extended; a person found back within track.repeat_s of the last sighting
+            # does not flip the sensor again, so the hub never sees a burst of short pulses.
             repeat_s = settings.track.repeat_s if settings.track else 0.0
-            if notify_why != "person" or mono - self.person_event_mono >= repeat_s:
+            if mono < self.motion_until:
+                self.motion_until = mono + settings.motion_hold_s
+                self.person_event_mono = mono
+            elif acquired and mono - self.person_event_mono >= repeat_s:
                 rising = True
                 self.motion_until = mono + settings.motion_hold_s
-                if notify_why == "person":
-                    self.person_event_mono = mono
-        latched = notify or (guarding and act and mono < self.motion_until)
+                self.person_event_mono = mono
+            elif acquired:
+                self.person_event_mono = mono
+        elif mono >= self.motion_until:
+            rising = True
+            self.motion_until = mono + settings.motion_hold_s
+        latched = (notify and not person_now) or (guarding and act and mono < self.motion_until)
 
         head: HeadCommand | None = None
         if guarding and not masked:
