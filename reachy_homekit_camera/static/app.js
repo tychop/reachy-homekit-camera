@@ -1,8 +1,20 @@
 const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const dayLabel = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 const $ = (id) => document.getElementById(id);
-let windows = [];
-let ready = false;
+
+const ui = {
+  windows: [],
+  scheduleLoaded: false,
+  facesSig: "",
+  homekitKey: "",
+  sensitivityDirty: false,
+  frameBusy: false,
+  frameToken: 0,
+  frameUrl: "",
+  framesSwapped: 0,
+  statusTicks: 0,
+};
+window.__reachyUi = ui;
 
 async function api(path, options) {
   const response = await fetch(path, {
@@ -21,10 +33,31 @@ function showError(error) {
   node.textContent = error ? error.message || String(error) : "";
 }
 
+function setText(id, value) {
+  const node = $(id);
+  const text = value == null ? "" : String(value);
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
+function setToggle(id, on, onLabel, offLabel) {
+  const button = $(id);
+  const checked = on ? "true" : "false";
+  if (button.getAttribute("aria-checked") !== checked) {
+    button.setAttribute("aria-checked", checked);
+  }
+  const label = button.querySelector(".toggle-text");
+  const text = on ? onLabel : offLabel;
+  if (label && label.textContent !== text) label.textContent = text;
+}
+
+function scheduleFocused() {
+  return Boolean($("windows") && $("windows").contains(document.activeElement));
+}
+
 function renderWindows() {
   const root = $("windows");
   root.replaceChildren();
-  windows.forEach((window, index) => {
+  ui.windows.forEach((window, index) => {
     const row = document.createElement("div");
     row.className = "window";
     const dayBox = document.createElement("div");
@@ -40,9 +73,11 @@ function renderWindows() {
         else set.delete(day);
         window.days = days.filter((item) => set.has(item));
       });
-      label.append(input, " " + dayLabel[day]);
+      label.append(input, dayLabel[day]);
       dayBox.append(label);
     });
+    const times = document.createElement("div");
+    times.className = "window-times";
     const start = document.createElement("input");
     start.type = "time";
     start.value = window.start === "24:00" ? "23:59" : window.start;
@@ -55,136 +90,253 @@ function renderWindows() {
     remove.type = "button";
     remove.textContent = "Remove";
     remove.addEventListener("click", () => {
-      windows.splice(index, 1);
+      ui.windows.splice(index, 1);
       renderWindows();
     });
-    row.append(dayBox, start, end, remove);
+    times.append(start, end, remove);
+    row.append(dayBox, times);
     root.append(row);
   });
 }
 
-function render(status) {
-  if (!status.ready) {
-    $("pill").textContent = "connecting to the robot…";
-    return;
-  }
-  const pill = $("pill");
-  const reason = status.guard_reason === "schedule"
-    ? "Schedule on"
-    : status.guard_reason === "guard_switch"
-      ? "Guard on"
-      : "Not guarding";
-  pill.textContent = reason;
-  pill.classList.toggle("on", status.guarding);
-  const button = $("guard");
-  button.setAttribute("aria-pressed", status.switch ? "true" : "false");
-  button.textContent = status.switch ? "On" : "Off";
-  const detection = $("detection");
-  if (detection) {
-    const on = status.detection !== false;
-    detection.setAttribute("aria-pressed", on ? "true" : "false");
-    detection.textContent = on ? "On" : "Off";
-  }
-  $("caption").textContent = status.guard_reason === "schedule"
-    ? "Schedule open: patrol, motion, and recording, even while Guard is off."
-    : status.guard_reason === "guard_switch"
-      ? "Nobody home: patrol, motion, and recording."
-      : "Not guarding. Live video stays on; patrol and recording do not.";
-  const face = status.face && status.face.known ? status.face.name : "unknown";
-  const event = status.last_event
-    ? `${status.last_event.kind}, ${status.last_event.known ? status.last_event.name : "unknown"}`
-    : "nothing yet";
-  $("facts").innerHTML = `
-    <div><dt>Reason</dt><dd>${status.guard_reason || "none"}</dd></div>
-    <div><dt>Schedule</dt><dd>${status.schedule_open ? "open" : "closed"}</dd></div>
-    <div><dt>Motion</dt><dd>${status.motion ? "yes" : "no"}${status.suppressed ? " (suppressed)" : ""}</dd></div>
-    <div><dt>Latest</dt><dd>${event}</dd></div>
-    <div><dt>Face</dt><dd>${face}</dd></div>
-    <div><dt>Detector</dt><dd>${status.detector}</dd></div>
-    <div><dt>Encoder</dt><dd>${status.encoder.ffmpeg ? (status.encoder.running ? "running" : "ready") : "ffmpeg missing"}</dd></div>`;
-  if (!ready) {
-    windows = status.schedule.slice();
-    renderWindows();
-    $("sensitivity").value = Math.round(status.sensitivity * 100);
-    $("sensitivity-label").textContent = $("sensitivity").value + "%";
-    $("tz").textContent = status.timezone;
-    ready = true;
-  }
+function facesSignature(faces) {
+  return (faces || []).map((person) => person.id + ":" + person.name + ":" + person.samples).join("|");
+}
+
+function renderFaces(faces) {
+  const sig = facesSignature(faces);
+  if (sig === ui.facesSig) return;
+  ui.facesSig = sig;
   const people = $("people");
   people.replaceChildren();
-  (status.faces || []).forEach((person) => {
+  (faces || []).forEach((person) => {
     const item = document.createElement("li");
-    item.textContent = `${person.name} (${person.samples}) `;
+    const name = document.createElement("span");
+    name.textContent = `${person.name} (${person.samples})`;
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Remove";
     remove.addEventListener("click", async () => {
       try {
         await api("/api/faces/" + person.id, { method: "DELETE" });
-        ready = false;
+        ui.facesSig = "";
+        showError(null);
       } catch (error) { showError(error); }
     });
-    item.append(remove);
+    item.append(name, remove);
     people.append(item);
   });
-  const home = $("homekit");
-  const hk = status.homekit || {};
-  if (hk.error) home.textContent = hk.error;
-  else if (hk.paired) home.textContent = "Paired with Apple Home.";
-  else if (hk.pin) {
-    home.replaceChildren();
-    const line = document.createElement("p");
-    line.append("Code ");
-    const code = document.createElement("code");
-    code.textContent = hk.pin;
-    line.append(code);
-    home.append(line);
-    if (hk.uri) {
-      const img = document.createElement("img");
-      img.alt = "HomeKit QR";
-      img.src = "/api/homekit/qr.png?ts=" + Date.now();
-      home.append(img);
-    }
-  } else home.textContent = "HomeKit is starting…";
-  $("mock").hidden = !status.mock;
-  const test = status.test_recording || {};
-  const testLabel = $("test-recording-status");
-  if (testLabel) {
-    testLabel.textContent = test.active
-      ? `Test recording is on (${test.remaining_s}s left).`
-      : "";
+}
+
+function renderHomeKit(hk) {
+  const key = [hk.error || "", hk.paired ? "1" : "0", hk.pin || "", hk.uri || ""].join(":");
+  if (key === ui.homekitKey) return;
+  ui.homekitKey = key;
+  const status = $("homekit-status");
+  const pinRow = $("homekit-pin");
+  const qr = $("homekit-qr");
+  if (hk.error) {
+    setText("homekit-status", hk.error);
+    status.hidden = false;
+    pinRow.hidden = true;
+    qr.hidden = true;
+    qr.removeAttribute("src");
+    return;
   }
-  const testButton = $("test-recording");
-  if (testButton) testButton.disabled = !!test.active;
+  if (hk.paired) {
+    setText("homekit-status", "Paired with Apple Home.");
+    status.hidden = false;
+    pinRow.hidden = true;
+    qr.hidden = true;
+    qr.removeAttribute("src");
+    return;
+  }
+  if (hk.pin) {
+    status.hidden = true;
+    pinRow.hidden = false;
+    setText("homekit-code", hk.pin);
+    if (hk.uri) {
+      qr.hidden = false;
+      if (!qr.getAttribute("src")) qr.src = "/api/homekit/qr.png";
+    } else {
+      qr.hidden = true;
+    }
+    return;
+  }
+  setText("homekit-status", "HomeKit is starting…");
+  status.hidden = false;
+  pinRow.hidden = true;
+  qr.hidden = true;
+}
+
+function reasonLabel(status) {
+  if (status.guard_reason === "schedule") return "Schedule on";
+  if (status.guard_reason === "guard_switch") return "Guard on";
+  return "Not guarding";
+}
+
+function captionFor(status) {
+  if (status.guard_reason === "schedule") {
+    return "Schedule open: patrol, motion, and recording, even while Guard is off.";
+  }
+  if (status.guard_reason === "guard_switch") {
+    return "Nobody home: patrol, motion, and recording.";
+  }
+  return "Not guarding. Live video stays on; patrol and recording do not.";
+}
+
+function render(status) {
+  const connection = $("connection");
+  if (!status.ready) {
+    connection.dataset.state = "connecting";
+    setText("connection", "Connecting…");
+    return;
+  }
+  connection.dataset.state = "live";
+  setText("connection", "Connected");
+
+  const guarding = !!status.guarding;
+  const detectionOn = status.detection !== false;
+  setText("badge-guard", guarding ? "Guarding" : "Idle");
+  $("badge-guard").className = "badge " + (guarding ? "on" : "idle");
+  setText("badge-detection", detectionOn ? "Detection on" : "Detection off");
+  $("badge-detection").className = "badge " + (detectionOn ? "on" : "mute");
+
+  const event = status.last_event
+    ? `${status.last_event.kind}, ${status.last_event.known ? status.last_event.name : "unknown"}`
+    : "";
+  if (status.motion) {
+    setText("badge-motion", "Motion");
+    $("badge-motion").className = "badge alert";
+  } else if (event) {
+    setText("badge-motion", "Last: " + event);
+    $("badge-motion").className = "badge mute";
+  } else {
+    setText("badge-motion", "No motion yet");
+    $("badge-motion").className = "badge mute";
+  }
+
+  setText("caption", captionFor(status));
+  setToggle("guard", !!status.switch, "On", "Off");
+  setToggle("detection", detectionOn, "On", "Off");
+
+  const face = status.face && status.face.known ? status.face.name : "unknown";
+  setText("fact-reason", status.guard_reason || "none");
+  setText("fact-schedule", status.schedule_open ? "open" : "closed");
+  setText("fact-motion", (status.motion ? "yes" : "no") + (status.suppressed ? " (suppressed)" : ""));
+  setText("fact-latest", event || "nothing yet");
+  setText("fact-face", face);
+  setText("fact-detector", status.detector);
+  setText("fact-encoder", status.encoder.ffmpeg ? (status.encoder.running ? "running" : "ready") : "ffmpeg missing");
+
+  if (!ui.scheduleLoaded) {
+    ui.windows = (status.schedule || []).slice();
+    renderWindows();
+    setText("tz", status.timezone);
+    ui.scheduleLoaded = true;
+  } else if (!scheduleFocused()) {
+    const incoming = JSON.stringify(status.schedule || []);
+    const current = JSON.stringify(ui.windows);
+    if (incoming !== current) {
+      ui.windows = (status.schedule || []).slice();
+      renderWindows();
+    }
+  }
+
+  const slider = $("sensitivity");
+  if (!ui.sensitivityDirty && document.activeElement !== slider && status.sensitivity != null) {
+    const pct = String(Math.round(status.sensitivity * 100));
+    if (slider.value !== pct) {
+      slider.value = pct;
+      slider.setAttribute("aria-valuenow", pct);
+      setText("sensitivity-label", pct + "%");
+    }
+  }
+
+  renderFaces(status.faces);
+  renderHomeKit(status.homekit || {});
+  $("mock").hidden = !status.mock;
+
+  const test = status.test_recording || {};
+  setText("test-recording-status", test.active ? `Test recording is on (${test.remaining_s}s left).` : "");
+  $("test-recording").disabled = !!test.active;
+}
+
+async function refreshFrame() {
+  if (ui.frameBusy) return;
+  ui.frameBusy = true;
+  const token = ++ui.frameToken;
+  let objectUrl = "";
+  try {
+    const response = await fetch("/api/snapshot.jpg?ts=" + Date.now(), { cache: "no-store" });
+    if (!response.ok) return;
+    const blob = await response.blob();
+    if (token !== ui.frameToken) return;
+    objectUrl = URL.createObjectURL(blob);
+    await new Promise((resolve, reject) => {
+      const preload = new Image();
+      preload.onload = resolve;
+      preload.onerror = reject;
+      preload.src = objectUrl;
+    });
+    if (token !== ui.frameToken) return;
+    const view = $("view");
+    const previous = ui.frameUrl;
+    view.src = objectUrl;
+    ui.frameUrl = objectUrl;
+    objectUrl = "";
+    ui.framesSwapped += 1;
+    if (previous && previous !== ui.frameUrl) URL.revokeObjectURL(previous);
+  } catch (error) {
+    // Keep the last frame visible if a snapshot fails.
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    ui.frameBusy = false;
+  }
+}
+
+async function saveSensitivity(value) {
+  try {
+    await api("/api/sensitivity", { method: "POST", body: JSON.stringify({ value: value / 100 }) });
+    showError(null);
+  } catch (error) { showError(error); }
 }
 
 $("guard").addEventListener("click", async () => {
-  const on = $("guard").getAttribute("aria-pressed") !== "true";
+  const on = $("guard").getAttribute("aria-checked") !== "true";
+  setToggle("guard", on, "On", "Off");
   try { await api("/api/guard", { method: "POST", body: JSON.stringify({ on }) }); }
   catch (error) { showError(error); }
 });
 
 $("detection").addEventListener("click", async () => {
-  const on = $("detection").getAttribute("aria-pressed") !== "true";
+  const on = $("detection").getAttribute("aria-checked") !== "true";
+  setToggle("detection", on, "On", "Off");
   try { await api("/api/detection", { method: "POST", body: JSON.stringify({ on }) }); }
   catch (error) { showError(error); }
 });
 
-$("sensitivity").addEventListener("change", async () => {
-  const value = Number($("sensitivity").value) / 100;
-  $("sensitivity-label").textContent = $("sensitivity").value + "%";
-  try { await api("/api/sensitivity", { method: "POST", body: JSON.stringify({ value }) }); }
-  catch (error) { showError(error); }
+const slider = $("sensitivity");
+slider.addEventListener("input", () => {
+  ui.sensitivityDirty = true;
+  setText("sensitivity-label", slider.value + "%");
+  slider.setAttribute("aria-valuenow", slider.value);
 });
+slider.addEventListener("change", async () => {
+  setText("sensitivity-label", slider.value + "%");
+  await saveSensitivity(Number(slider.value));
+  ui.sensitivityDirty = false;
+});
+slider.addEventListener("blur", () => { ui.sensitivityDirty = false; });
 
 $("window-add").addEventListener("click", () => {
-  windows.push({ days: [...days], start: "18:00", end: "23:00" });
+  ui.windows.push({ days: [...days], start: "18:00", end: "23:00" });
   renderWindows();
 });
 
 $("schedule-save").addEventListener("click", async () => {
   try {
-    await api("/api/schedule", { method: "POST", body: JSON.stringify({ windows }) });
+    await api("/api/schedule", { method: "POST", body: JSON.stringify({ windows: ui.windows }) });
     showError(null);
   } catch (error) { showError(error); }
 });
@@ -194,7 +346,7 @@ $("enroll").addEventListener("submit", async (event) => {
   try {
     await api("/api/faces", { method: "POST", body: JSON.stringify({ name: $("person-name").value }) });
     $("person-name").value = "";
-    ready = false;
+    ui.facesSig = "";
     showError(null);
   } catch (error) { showError(error); }
 });
@@ -207,7 +359,7 @@ $("wake").addEventListener("click", async () => {
 $("test-recording").addEventListener("click", async () => {
   try {
     await api("/api/test-recording", { method: "POST", body: JSON.stringify({ seconds: 12 }) });
-    $("test-recording-status").textContent = "Test recording is on (12s).";
+    setText("test-recording-status", "Test recording is on (12s).");
     $("test-recording").disabled = true;
   } catch (error) { showError(error); }
 });
@@ -219,16 +371,19 @@ document.querySelectorAll("[data-sim]").forEach((button) => {
   });
 });
 
-async function poll() {
+async function pollStatus() {
   try {
     const status = await api("/api/status");
     render(status);
-    showError(null);
+    ui.statusTicks += 1;
+    if (!$("error").dataset.sticky) showError(null);
   } catch (error) {
-    $("pill").textContent = "no connection";
+    $("connection").dataset.state = "down";
+    setText("connection", "No connection");
   }
-  $("view").src = "/api/snapshot.jpg?ts=" + Date.now();
 }
 
-poll();
-setInterval(poll, 1000);
+pollStatus();
+refreshFrame();
+setInterval(pollStatus, 1000);
+setInterval(refreshFrame, 1000);

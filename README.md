@@ -44,10 +44,10 @@ The Reachy Mini daemon supplies camera frames and the shared ALSA microphone. Th
 Copy the wheel to the robot and install it into the daemon's apps environment, then start the app:
 
 ```bash
-scp reachy_homekit_camera-0.1.26-py3-none-any.whl pollen@reachy-mini.local:/tmp/
+scp reachy_homekit_camera-0.1.27-py3-none-any.whl pollen@reachy-mini.local:/tmp/
 ssh pollen@reachy-mini.local
 sudo apt-get install -y ffmpeg
-/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.26-py3-none-any.whl
+/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.27-py3-none-any.whl
 curl -X POST http://127.0.0.1:8000/api/apps/start-app/reachy_homekit_camera
 ```
 
@@ -179,7 +179,7 @@ The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robo
 
 ## Web UI and API
 
-The page at port 8091 shows live status, the HomeKit setup code and QR until the camera is paired, Guard / Detection / schedule / sensitivity, face enrollment, and a **Test recording** button. It has no login.
+The page at port 8091 is a dark control panel: a live camera hero (only the image updates when a new frame arrives), Guard and Detection switches, a sensitivity slider with Less/More labels, a schedule editor, face enrollment, the HomeKit setup code and QR until the camera is paired, and a **Test recording** button. It has no login.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -231,7 +231,7 @@ The last session is written to `~/.local/share/reachy-guard/hksv-dump/` (`00-ini
 
 ```bash
 python3 -m pip install -e '.[dev]'
-python3 -m pytest          # 115 tests at 0.1.26
+python3 -m pytest          # 118 tests at 0.1.27
 python3 -m reachy_homekit_camera --mock
 ```
 

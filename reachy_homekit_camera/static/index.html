@@ -2,74 +2,119 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07080c" />
   <title>Reachy Guard</title>
   <link rel="stylesheet" href="/static/app.css" />
 </head>
 <body>
+  <div class="atmosphere" aria-hidden="true"></div>
   <header class="top">
-    <div>
+    <div class="brand">
       <p class="kicker">Reachy Mini Wireless</p>
       <h1>Reachy Guard</h1>
     </div>
-    <p id="pill" class="pill">connecting…</p>
+    <p id="connection" class="connection" data-state="connecting">Connecting…</p>
   </header>
 
   <main>
-    <section class="stage">
-      <img id="view" alt="Reachy Mini camera" src="/api/snapshot.jpg" />
-      <p id="caption" class="caption">The picture appears once the robot is awake.</p>
+    <section class="hero" aria-label="Live camera">
+      <div class="viewport" id="viewport">
+        <img id="view" alt="Live camera view" src="/api/snapshot.jpg" width="640" height="480" />
+        <div class="hero-overlay">
+          <div class="badges" id="badges">
+            <span id="badge-guard" class="badge">Idle</span>
+            <span id="badge-detection" class="badge">Detection off</span>
+            <span id="badge-motion" class="badge mute">No motion yet</span>
+          </div>
+          <p id="caption" class="caption">The picture appears once the robot is awake.</p>
+        </div>
+      </div>
     </section>
 
-    <section class="panel">
-      <div class="row">
-        <div>
-          <h2>Guard</h2>
-          <p class="hint">On when nobody is home. A Home automation should set this switch when the last person leaves and clear it when someone arrives. A schedule below also guards while this switch is off.</p>
+    <div class="stack">
+      <section class="card" id="card-switches" aria-labelledby="switches-title">
+        <h2 id="switches-title" class="visually-hidden">Guarding</h2>
+        <div class="switch-row">
+          <div>
+            <h3>Guard</h3>
+            <p class="hint">On when nobody is home. A Home automation should turn this on when the last person leaves and off when someone arrives. A schedule below can also guard while this switch is off.</p>
+          </div>
+          <button id="guard" class="toggle" type="button" role="switch" aria-checked="false" aria-label="Guard">
+            <span class="knob"></span>
+            <span class="toggle-text">Off</span>
+          </button>
         </div>
-        <button id="guard" class="switch" type="button" aria-pressed="false">Off</button>
-      </div>
-      <div class="row">
-        <div>
-          <h2>Detection</h2>
-          <p class="hint">Off: no turn toward motion or sound, no HomeKit recording trigger. Patrol keeps running while guarding is on.</p>
+        <div class="switch-row">
+          <div>
+            <h3>Detection</h3>
+            <p class="hint">When off, the head does not turn toward motion or sound, and HomeKit motion is not raised. Patrol still runs while guarding is on.</p>
+          </div>
+          <button id="detection" class="toggle" type="button" role="switch" aria-checked="true" aria-label="Detection">
+            <span class="knob"></span>
+            <span class="toggle-text">On</span>
+          </button>
         </div>
-        <button id="detection" class="switch" type="button" aria-pressed="true">On</button>
-      </div>
+        <dl class="facts" id="facts">
+          <div><dt>Reason</dt><dd id="fact-reason">—</dd></div>
+          <div><dt>Schedule</dt><dd id="fact-schedule">—</dd></div>
+          <div><dt>Motion</dt><dd id="fact-motion">—</dd></div>
+          <div><dt>Latest</dt><dd id="fact-latest">—</dd></div>
+          <div><dt>Face</dt><dd id="fact-face">—</dd></div>
+          <div><dt>Detector</dt><dd id="fact-detector">—</dd></div>
+          <div><dt>Encoder</dt><dd id="fact-encoder">—</dd></div>
+        </dl>
+      </section>
 
-      <dl class="facts" id="facts"></dl>
+      <section class="card" aria-labelledby="sensitivity-title">
+        <h2 id="sensitivity-title">Sensitivity</h2>
+        <p class="hint">How much the picture must change to count as motion. Higher reacts to smaller changes, and can false-alarm on shadows or a lamp flickering. Lower ignores small movement.</p>
+        <label class="slider" for="sensitivity">
+          <span class="slider-ends">
+            <span>Less</span>
+            <span id="sensitivity-label">55%</span>
+            <span>More</span>
+          </span>
+          <input id="sensitivity" type="range" min="0" max="100" value="55" aria-valuemin="0" aria-valuemax="100" aria-valuenow="55" aria-label="Motion sensitivity" />
+        </label>
+      </section>
 
-      <label class="slider">Sensitivity
-        <input id="sensitivity" type="range" min="0" max="100" value="55" />
-        <span id="sensitivity-label">55%</span>
-      </label>
+      <section class="card" aria-labelledby="schedule-title">
+        <h2 id="schedule-title">Schedule</h2>
+        <p class="hint">Time zone <span id="tz">Europe/Amsterdam</span>. An end time before the start time runs past midnight. With no window, only the Guard switch counts.</p>
+        <div id="windows" class="windows"></div>
+        <div class="buttons">
+          <button type="button" id="window-add">Add window</button>
+          <button type="button" id="schedule-save" class="primary">Save schedule</button>
+        </div>
+      </section>
 
-      <h2>Schedule</h2>
-      <p class="hint">Time zone <span id="tz">Europe/Amsterdam</span>. An end time before the start time runs past midnight. With no window, only the Guard switch counts.</p>
-      <div id="windows"></div>
-      <div class="buttons">
-        <button type="button" id="window-add">Add window</button>
-        <button type="button" id="schedule-save" class="primary">Save schedule</button>
-      </div>
+      <section class="card" aria-labelledby="faces-title">
+        <h2 id="faces-title">Faces</h2>
+        <p class="hint">Names are stored only on the robot. Without OpenCV, enrollment uses the center of the picture. Wake the robot first if the image is dark.</p>
+        <form id="enroll" class="inline">
+          <input id="person-name" name="name" placeholder="Name" autocomplete="name" />
+          <button class="primary" type="submit">Enroll from the picture</button>
+        </form>
+        <button type="button" id="wake">Wake the robot to enroll</button>
+        <ul id="people" class="people"></ul>
+        <p id="error" class="error" hidden></p>
+      </section>
 
-      <h2>Faces</h2>
-      <p class="hint">Stored on the robot. Without OpenCV, enrollment uses the center of the picture.</p>
-      <form id="enroll" class="inline">
-        <input id="person-name" name="name" placeholder="Name, for example Tycho" autocomplete="name" />
-        <button class="primary" type="submit">Enroll from the picture</button>
-      </form>
-      <button type="button" id="wake">Wake the robot to enroll</button>
-      <ul id="people"></ul>
-      <p id="error" class="error" hidden></p>
+      <section class="card" aria-labelledby="homekit-title">
+        <h2 id="homekit-title">Apple Home</h2>
+        <div id="homekit" class="homekit">
+          <p id="homekit-status">HomeKit is starting…</p>
+          <p id="homekit-pin" class="pin" hidden>Code <code id="homekit-code"></code></p>
+          <img id="homekit-qr" alt="HomeKit setup QR code" hidden width="180" height="180" />
+        </div>
+        <p class="hint">Test recording pushes a HomeKit motion event for 12 seconds so the home hub starts a clip. Guard and Detection stay as they are.</p>
+        <button type="button" id="test-recording" class="primary wide">Test recording</button>
+        <p id="test-recording-status" class="hint"></p>
+      </section>
 
-      <h2>Apple Home</h2>
-      <div id="homekit"></div>
-      <p class="hint">Pushes a HomeKit motion event for 12 seconds so the home hub starts a test recording. Guard and Detection stay as they are.</p>
-      <button type="button" id="test-recording">Test recording</button>
-      <p id="test-recording-status" class="hint"></p>
-
-      <div id="mock" hidden>
-        <h2>Simulation</h2>
+      <section id="mock" class="card" hidden aria-labelledby="mock-title">
+        <h2 id="mock-title">Simulation</h2>
         <div class="buttons">
           <button type="button" data-sim="motion">Motion</button>
           <button type="button" data-sim="left">Voice left</button>
@@ -77,8 +122,8 @@
           <button type="button" data-sim="unknown">Unknown face</button>
           <button type="button" data-sim="known">Known pattern</button>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
   <script src="/static/app.js"></script>
 </body>
