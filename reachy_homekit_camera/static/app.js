@@ -1,13 +1,22 @@
 const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const dayLabel = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 const $ = (id) => document.getElementById(id);
+const scheduleLib = (typeof ReachySchedule !== "undefined") ? ReachySchedule : null;
 
 const ui = {
   windows: [],
   scheduleLoaded: false,
+  scheduleDirty: false,
+  scheduleSig: "",
   facesSig: "",
   homekitKey: "",
   sensitivityDirty: false,
+  guardPending: false,
+  detectionPending: false,
+  presenceLoaded: false,
+  presenceDirty: false,
+  presencePending: false,
+  presenceDraft: { auto_guard: false, grace_s: 300, devices: [] },
   frameBusy: false,
   frameToken: 0,
   frameUrl: "",
@@ -41,6 +50,7 @@ function setText(id, value) {
 
 function setToggle(id, on, onLabel, offLabel) {
   const button = $(id);
+  if (!button) return;
   const checked = on ? "true" : "false";
   if (button.getAttribute("aria-checked") !== checked) {
     button.setAttribute("aria-checked", checked);
@@ -50,8 +60,37 @@ function setToggle(id, on, onLabel, offLabel) {
   if (label && label.textContent !== text) label.textContent = text;
 }
 
-function scheduleFocused() {
-  return Boolean($("windows") && $("windows").contains(document.activeElement));
+function cloneWindows(windows) {
+  return scheduleLib ? scheduleLib.cloneWindows(windows) : (windows || []).map((item) => ({
+    days: Array.isArray(item.days) ? item.days.slice() : [],
+    start: item.start,
+    end: item.end,
+  }));
+}
+
+function scheduleSignature(windows) {
+  return scheduleLib ? scheduleLib.scheduleSignature(windows) : JSON.stringify(cloneWindows(windows));
+}
+
+function markScheduleDirty() {
+  ui.scheduleDirty = true;
+}
+
+function applyServerSchedule(serverWindows, timezone) {
+  ui.windows = cloneWindows(serverWindows);
+  ui.scheduleSig = scheduleSignature(ui.windows);
+  ui.scheduleDirty = false;
+  ui.scheduleLoaded = true;
+  renderWindows();
+  if (timezone) setText("tz", timezone);
+}
+
+function maybeApplyServerSchedule(status) {
+  const incoming = status.schedule || [];
+  const should = scheduleLib
+    ? scheduleLib.shouldApplyServerSchedule(ui, incoming)
+    : (!ui.scheduleLoaded || (!ui.scheduleDirty && scheduleSignature(incoming) !== ui.scheduleSig));
+  if (should) applyServerSchedule(incoming, status.timezone);
 }
 
 function renderWindows() {
@@ -72,6 +111,7 @@ function renderWindows() {
         if (input.checked) set.add(day);
         else set.delete(day);
         window.days = days.filter((item) => set.has(item));
+        markScheduleDirty();
       });
       label.append(input, dayLabel[day]);
       dayBox.append(label);
@@ -81,16 +121,24 @@ function renderWindows() {
     const start = document.createElement("input");
     start.type = "time";
     start.value = window.start === "24:00" ? "23:59" : window.start;
-    start.addEventListener("change", () => { window.start = start.value; });
     const end = document.createElement("input");
     end.type = "time";
     end.value = window.end === "24:00" ? "23:59" : window.end;
-    end.addEventListener("change", () => { window.end = end.value; });
+    const syncTimes = () => {
+      window.start = start.value;
+      window.end = end.value;
+      markScheduleDirty();
+    };
+    start.addEventListener("input", syncTimes);
+    start.addEventListener("change", syncTimes);
+    end.addEventListener("input", syncTimes);
+    end.addEventListener("change", syncTimes);
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Remove";
     remove.addEventListener("click", () => {
       ui.windows.splice(index, 1);
+      markScheduleDirty();
       renderWindows();
     });
     times.append(start, end, remove);
@@ -169,12 +217,6 @@ function renderHomeKit(hk) {
   qr.hidden = true;
 }
 
-function reasonLabel(status) {
-  if (status.guard_reason === "schedule") return "Schedule on";
-  if (status.guard_reason === "guard_switch") return "Guard on";
-  return "Not guarding";
-}
-
 function captionFor(status) {
   if (status.guard_reason === "schedule") {
     return "Schedule open: patrol, motion, and recording, even while Guard is off.";
@@ -183,6 +225,118 @@ function captionFor(status) {
     return "Nobody home: patrol, motion, and recording.";
   }
   return "Not guarding. Live video stays on; patrol and recording do not.";
+}
+
+function presenceSignature(settings) {
+  return JSON.stringify({
+    auto_guard: !!settings.auto_guard,
+    grace_s: Number(settings.grace_s) || 0,
+    devices: (settings.devices || []).map((item) => ({
+      name: item.name || "",
+      address: item.address || "",
+    })),
+  });
+}
+
+function markPresenceDirty() {
+  ui.presenceDirty = true;
+}
+
+function clonePresence(settings) {
+  return {
+    auto_guard: !!settings.auto_guard,
+    grace_s: Number(settings.grace_s) || 300,
+    devices: (settings.devices || []).map((item) => ({
+      name: item.name || "",
+      address: item.address || "",
+    })),
+  };
+}
+
+function applyServerPresence(settings) {
+  ui.presenceDraft = clonePresence(settings);
+  ui.presenceLoaded = true;
+  ui.presenceDirty = false;
+  renderPresenceForm();
+}
+
+function maybeApplyServerPresence(settings) {
+  if (!settings) return;
+  if (!ui.presenceLoaded) {
+    applyServerPresence(settings);
+    return;
+  }
+  if (ui.presenceDirty || ui.presencePending) return;
+  if (presenceSignature(settings) !== presenceSignature(ui.presenceDraft)) {
+    applyServerPresence(settings);
+  }
+}
+
+function renderPresenceForm() {
+  const draft = ui.presenceDraft;
+  setToggle("auto-guard", !!draft.auto_guard, "On", "Off");
+  const grace = $("presence-grace");
+  if (grace && document.activeElement !== grace) {
+    const minutes = Math.max(1, Math.round((Number(draft.grace_s) || 300) / 60) || 5);
+    if (grace.value !== String(minutes)) grace.value = String(minutes);
+  }
+  const root = $("presence-devices");
+  if (!root) return;
+  root.replaceChildren();
+  draft.devices.forEach((device, index) => {
+    const row = document.createElement("div");
+    row.className = "device-row";
+    const name = document.createElement("input");
+    name.type = "text";
+    name.placeholder = "Name";
+    name.value = device.name || "";
+    name.autocomplete = "off";
+    name.addEventListener("input", () => {
+      device.name = name.value;
+      markPresenceDirty();
+    });
+    const address = document.createElement("input");
+    address.type = "text";
+    address.placeholder = "Hostname, IP, or MAC";
+    address.value = device.address || "";
+    address.autocomplete = "off";
+    address.addEventListener("input", () => {
+      device.address = address.value;
+      markPresenceDirty();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => {
+      draft.devices.splice(index, 1);
+      markPresenceDirty();
+      renderPresenceForm();
+    });
+    row.append(name, address, remove);
+    root.append(row);
+  });
+}
+
+function formatAge(seconds) {
+  if (seconds == null) return "No reply yet";
+  const s = Math.max(0, Math.round(Number(seconds)));
+  if (s < 15) return "Last seen just now";
+  if (s < 60) return `Last seen ${s}s ago`;
+  const minutes = Math.round(s / 60);
+  if (minutes < 60) return `Last seen ${minutes} min ago`;
+  return `Last seen ${Math.round(minutes / 60)} h ago`;
+}
+
+function updatePresenceIndicator(presence) {
+  if (!presence) return;
+  const state = presence.state || "unknown";
+  const label = state === "home" ? "Home" : state === "away" ? "Away" : "Unknown";
+  setText("presence-state", label);
+  const badge = $("presence-state");
+  if (badge) badge.dataset.state = state;
+  const ageText = formatAge(presence.last_seen_age_s);
+  const who = presence.last_device ? ` (${presence.last_device})` : "";
+  setText("presence-seen", state === "unknown" && presence.last_seen_age_s == null ? "No reply yet" : ageText + who);
 }
 
 function render(status) {
@@ -217,8 +371,8 @@ function render(status) {
   }
 
   setText("caption", captionFor(status));
-  setToggle("guard", !!status.switch, "On", "Off");
-  setToggle("detection", detectionOn, "On", "Off");
+  if (!ui.guardPending) setToggle("guard", !!status.switch, "On", "Off");
+  if (!ui.detectionPending) setToggle("detection", detectionOn, "On", "Off");
 
   const face = status.face && status.face.known ? status.face.name : "unknown";
   setText("fact-reason", status.guard_reason || "none");
@@ -236,28 +390,17 @@ function render(status) {
   }
   setText("fact-encoder", status.encoder.ffmpeg ? (status.encoder.running ? "running" : "ready") : "ffmpeg missing");
 
-  if (!ui.scheduleLoaded) {
-    ui.windows = (status.schedule || []).slice();
-    renderWindows();
-    setText("tz", status.timezone);
-    ui.scheduleLoaded = true;
-  } else if (!scheduleFocused()) {
-    const incoming = JSON.stringify(status.schedule || []);
-    const current = JSON.stringify(ui.windows);
-    if (incoming !== current) {
-      ui.windows = (status.schedule || []).slice();
-      renderWindows();
-    }
-  }
+  maybeApplyServerSchedule(status);
 
   const slider = $("sensitivity");
   if (!ui.sensitivityDirty && document.activeElement !== slider && status.sensitivity != null) {
     const pct = String(Math.round(status.sensitivity * 100));
-    if (slider.value !== pct) {
-      slider.value = pct;
-    }
+    if (slider.value !== pct) slider.value = pct;
     setSensitivityFill(slider.value);
   }
+
+  updatePresenceIndicator(status.presence);
+  maybeApplyServerPresence(status.presence);
 
   renderFaces(status.faces);
   renderHomeKit(status.homekit || {});
@@ -305,21 +448,26 @@ async function saveSensitivity(value) {
   try {
     await api("/api/sensitivity", { method: "POST", body: JSON.stringify({ value: value / 100 }) });
     showError(null);
+    ui.sensitivityDirty = false;
   } catch (error) { showError(error); }
 }
 
 $("guard").addEventListener("click", async () => {
   const on = $("guard").getAttribute("aria-checked") !== "true";
+  ui.guardPending = true;
   setToggle("guard", on, "On", "Off");
   try { await api("/api/guard", { method: "POST", body: JSON.stringify({ on }) }); }
   catch (error) { showError(error); }
+  finally { ui.guardPending = false; }
 });
 
 $("detection").addEventListener("click", async () => {
   const on = $("detection").getAttribute("aria-checked") !== "true";
+  ui.detectionPending = true;
   setToggle("detection", on, "On", "Off");
   try { await api("/api/detection", { method: "POST", body: JSON.stringify({ on }) }); }
   catch (error) { showError(error); }
+  finally { ui.detectionPending = false; }
 });
 
 function setSensitivityFill(value) {
@@ -339,20 +487,59 @@ slider.addEventListener("input", () => {
 slider.addEventListener("change", async () => {
   setSensitivityFill(slider.value);
   await saveSensitivity(Number(slider.value));
-  ui.sensitivityDirty = false;
 });
-slider.addEventListener("blur", () => { ui.sensitivityDirty = false; });
 
 $("window-add").addEventListener("click", () => {
   ui.windows.push({ days: [...days], start: "18:00", end: "23:00" });
+  markScheduleDirty();
   renderWindows();
 });
 
 $("schedule-save").addEventListener("click", async () => {
   try {
     await api("/api/schedule", { method: "POST", body: JSON.stringify({ windows: ui.windows }) });
+    ui.scheduleSig = scheduleSignature(ui.windows);
+    ui.scheduleDirty = false;
+    ui.scheduleLoaded = true;
     showError(null);
   } catch (error) { showError(error); }
+});
+
+$("auto-guard").addEventListener("click", () => {
+  ui.presenceDraft.auto_guard = $("auto-guard").getAttribute("aria-checked") !== "true";
+  setToggle("auto-guard", ui.presenceDraft.auto_guard, "On", "Off");
+  markPresenceDirty();
+});
+
+$("presence-grace").addEventListener("input", () => {
+  const minutes = Number($("presence-grace").value);
+  if (!Number.isFinite(minutes) || minutes < 0) return;
+  ui.presenceDraft.grace_s = Math.round(minutes * 60);
+  markPresenceDirty();
+});
+
+$("presence-add").addEventListener("click", () => {
+  ui.presenceDraft.devices.push({ name: "", address: "" });
+  markPresenceDirty();
+  renderPresenceForm();
+});
+
+$("presence-save").addEventListener("click", async () => {
+  ui.presencePending = true;
+  try {
+    const devices = ui.presenceDraft.devices
+      .map((item) => ({ name: (item.name || "").trim(), address: (item.address || "").trim() }))
+      .filter((item) => item.address);
+    const body = {
+      auto_guard: !!ui.presenceDraft.auto_guard,
+      grace_s: ui.presenceDraft.grace_s,
+      devices,
+    };
+    const saved = await api("/api/presence/config", { method: "POST", body: JSON.stringify(body) });
+    applyServerPresence(saved);
+    showError(null);
+  } catch (error) { showError(error); }
+  finally { ui.presencePending = false; }
 });
 
 $("enroll").addEventListener("submit", async (event) => {

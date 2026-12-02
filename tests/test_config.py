@@ -109,3 +109,23 @@ def test_previous_data_dir_moves_once_and_switch_keys_keep_their_values(tmp_path
 
     saved = json.loads(state.path.read_text(encoding="utf-8"))
     assert saved == {"guard": True, "detection": False}
+
+
+
+def test_example_presence_is_empty_and_uses_placeholders_only():
+    path = Path(__file__).resolve().parents[1] / "config.example.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "192.168" not in text
+    config = load_config(path)
+    assert config.presence.auto_guard is False
+    assert config.presence.grace_s == 300
+    assert config.presence.devices == []
+    assert "phone.home.example" in text
+
+
+def test_presence_defaults_when_omitted(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config = from_dict({})
+    assert config.presence.auto_guard is False
+    assert config.presence.grace_s == 300
+    assert config.presence.devices == []

@@ -485,6 +485,7 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
         root.add_accessory(camera)
         root.add_accessory(switch)
         root.add_accessory(detection)
+        runtime._guard_char = switch.on_char
         runtime._detection_char = detection.on_char
         _stamp(root, "Reachy Guard")
     else:
@@ -495,7 +496,7 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
         service = camera.add_preload_service("Switch", chars=["Name", "ConfiguredName"])
         service.configure_char("Name", value=runtime.config.homekit.switch_name)
         service.configure_char("ConfiguredName", value=runtime.config.homekit.switch_name)
-        service.configure_char(
+        runtime._guard_char = service.configure_char(
             "On",
             value=runtime.switch_on,
             setter_callback=lambda value, *a, **k: runtime.set_switch(bool(value)),

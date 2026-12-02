@@ -82,6 +82,46 @@
     </div>
 
     <div class="stack stack-lower">
+
+      <section class="card" id="card-away" aria-labelledby="away-title">
+        <div class="card-head">
+          <h2 id="away-title">Away mode</h2>
+          <p id="presence-state" class="presence-pill" data-state="unknown">Unknown</p>
+        </div>
+        <p id="presence-seen" class="hint">No reply yet</p>
+        <div class="switch-row">
+          <div>
+            <h3>Auto-guard when away</h3>
+            <p class="hint">When nobody is home, turn Guard and Detection on. When someone comes home, turn them off — but only if Away mode turned them on itself.</p>
+          </div>
+          <button id="auto-guard" class="toggle" type="button" role="switch" aria-checked="false" aria-label="Auto-guard when away">
+            <span class="knob"></span>
+            <span class="toggle-text">Off</span>
+          </button>
+        </div>
+        <label class="grace" for="presence-grace">
+          <span>Grace period (minutes)</span>
+          <input id="presence-grace" type="number" min="1" step="1" value="5" aria-label="Grace period in minutes" />
+        </label>
+        <p class="hint">iPhones sleep their Wi-Fi. Away starts only after this wait with no answer. Home is detected as soon as a listed device answers.</p>
+        <h3>Devices that mean someone is home</h3>
+        <p class="hint">Add a phone hostname, reserved address, or MAC. These stay in the robot config, not in the app source.</p>
+        <div id="presence-devices" class="devices"></div>
+        <div class="buttons">
+          <button type="button" id="presence-add">Add device</button>
+          <button type="button" id="presence-save" class="primary">Save away settings</button>
+        </div>
+        <details class="explain" id="presence-explain">
+          <summary>How does Reachy know?</summary>
+          <div class="explain-body">
+            <p>Reachy checks whether the listed devices, such as your iPhone, are on your home Wi-Fi (ping and the local neighbor table, including an mDNS name when you give one). iPhones often sleep their Wi-Fi, so Away only starts after the grace period with no answer. Home is detected immediately when a device answers.</p>
+            <p>For a reliable match, turn off Private Wi-Fi address rotation on that phone (or use its fixed address) and give it a reserved address on the router, or use its hostname.</p>
+            <p>You can also drive this from the Home app: an automation “When the last person leaves” can turn the Reachy Guard switch on, and “When the first person arrives” can turn it off — and the same for the Detection switch. Or call <code>POST /api/presence</code> with <code>{"home": true}</code> or <code>{"home": false}</code>.</p>
+            <p>If you use both Wi-Fi detection and a Home automation, the latest change wins. Away mode only turns off Guard or Detection if it turned that switch on itself, so a manual or Home automation change is left as you set it.</p>
+          </div>
+        </details>
+      </section>
+
       <section class="card" aria-labelledby="schedule-title">
         <h2 id="schedule-title">Schedule</h2>
         <p class="hint">Time zone <span id="tz">Europe/Amsterdam</span>. An end time before the start time runs past midnight. With no window, only the Guard switch counts.</p>
@@ -128,6 +168,7 @@
       </section>
     </div>
   </main>
+  <script src="/static/schedule.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

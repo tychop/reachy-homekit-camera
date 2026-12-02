@@ -16,6 +16,7 @@ from reachy_homekit_camera.config import AppConfig
 from reachy_homekit_camera.controller import GuardController, GuardSettings
 from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_available
 from reachy_homekit_camera.faces import FaceEncoder, FaceHit, Gallery
+from reachy_homekit_camera.presence import PresenceEngine, PresenceWatcher, plan_auto_guard
 from reachy_homekit_camera.frames import bgr_to_jpeg, scale_bgr, sleep_jpeg
 from reachy_homekit_camera.guard import is_guarding
 from reachy_homekit_camera.homekit import make_driver, setup_uri
@@ -96,6 +97,12 @@ class Runtime:
         self.detection_on = self.switch_state.load_detection()
         self.controller.detection_enabled = self.detection_on
         self._detection_char = None
+        self._guard_char = None
+        self._applying_char = False
+        self.presence = PresenceEngine(self.config.presence.grace_s)
+        self._presence_watcher = PresenceWatcher(
+            self.config.presence, self.presence, self._on_presence_transition
+        )
         self.mover = MoveGate()
         self.driver = None
         self.camera = None
@@ -128,18 +135,81 @@ class Runtime:
     def mock(self) -> bool:
         return isinstance(self.robot, MockRobot)
 
-    def set_switch(self, on: bool) -> None:
-        self.switch_on = bool(on)
-        self.controller.set_switch(self.switch_on)
-        self.switch_state.save_guard(self.switch_on)
+    def set_switch(self, on: bool, *, source: str = "manual") -> None:
+        on = bool(on)
+        if self._applying_char:
+            return
+        if source != "auto":
+            self.presence.note_manual_switch("guard")
+        if self.switch_on != on:
+            self.switch_on = on
+            self.controller.set_switch(self.switch_on)
+            self.switch_state.save_guard(self.switch_on)
+        self._sync_char(self._guard_char, self.switch_on)
 
-    def set_detection(self, on: bool) -> None:
-        self.detection_on = bool(on)
-        self.controller.detection_enabled = self.detection_on
-        self.switch_state.save_detection(self.detection_on)
-        char = self._detection_char
-        if char is not None and bool(char.value) != self.detection_on:
-            char.set_value(self.detection_on)
+    def set_detection(self, on: bool, *, source: str = "manual") -> None:
+        on = bool(on)
+        if self._applying_char:
+            return
+        if source != "auto":
+            self.presence.note_manual_switch("detection")
+        if self.detection_on != on:
+            self.detection_on = on
+            self.controller.detection_enabled = self.detection_on
+            self.switch_state.save_detection(self.detection_on)
+        self._sync_char(self._detection_char, self.detection_on)
+
+    def _sync_char(self, char, value: bool) -> None:
+        if char is None or bool(char.value) == bool(value):
+            return
+        self._applying_char = True
+        try:
+            char.set_value(value)
+        finally:
+            self._applying_char = False
+
+    def set_manual_presence(self, home: bool) -> dict:
+        transition = self.presence.set_manual(bool(home))
+        self._apply_away_mode(transition)
+        return self.presence_status()
+
+    def replace_presence_settings(self, payload: dict) -> dict:
+        from reachy_homekit_camera.config import replace_presence, save_config
+
+        was_auto = self.config.presence.auto_guard
+        settings = replace_presence(self.config, payload)
+        save_config(self.config)
+        self.presence.grace_s = settings.grace_s
+        self._presence_watcher.apply_settings(settings)
+        if settings.auto_guard and not was_auto and self.presence.state == "away":
+            self._apply_away_mode("away")
+        if not settings.auto_guard and was_auto:
+            self.presence.auto_owned.clear()
+        return self.presence_status()
+
+    def presence_status(self) -> dict:
+        public = self.presence.public()
+        settings = self.config.presence
+        public.update(
+            {
+                "auto_guard": settings.auto_guard,
+                "grace_s": settings.grace_s,
+                "devices": [{"name": item.name, "address": item.address} for item in settings.devices],
+            }
+        )
+        return public
+
+    def _on_presence_transition(self, transition: str) -> None:
+        self._apply_away_mode(transition)
+
+    def _apply_away_mode(self, transition: str | None) -> None:
+        if not self.config.presence.auto_guard or not transition:
+            return
+        changes = plan_auto_guard(self.presence, transition, self.switch_on, self.detection_on)
+        if "guard" in changes:
+            self.set_switch(changes["guard"], source="auto")
+        if "detection" in changes:
+            self.set_detection(changes["detection"], source="auto")
 
     def _push_audio(self, frame: bytes) -> None:
         self.audio_ring.append(frame)
@@ -234,6 +304,7 @@ class Runtime:
             self.audio.start()
         if self.persons is not None:
             self.persons.start()
+        self._presence_watcher.start()
         self._idle_since = None
         self._asleep = False
         self.controller.prime(True)
@@ -290,6 +361,7 @@ class Runtime:
             self.audio.stop()
         if self.persons is not None:
             self.persons.stop()
+        self._presence_watcher.stop()
         self.close_recording_session()
         self.encoder.stop()
         self.pipeline.close()
@@ -360,6 +432,7 @@ class Runtime:
             },
             "advertise_ip": self.advertise_ip,
             "sensitivity": self.config.camera.sensitivity,
+            "presence": self.presence_status(),
             "schedule": _schedule_public(self.config),
             "timezone": self.config.schedule.timezone,
             "web_port": self.config.web.port,

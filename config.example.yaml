@@ -50,6 +50,18 @@ schedule:
   edited: false
   windows: []
 
+
+# Optional: auto-guard when nobody is home, from devices on the home Wi-Fi.
+# Keep real addresses in this private file only; never commit them.
+presence:
+  auto_guard: false
+  grace_s: 300
+  devices: []
+  # Example only (not a real device):
+  # devices:
+  #   - name: Phone
+  #     address: phone.home.example
+
 # The sweep while nobody is in view. Set enabled: false to use patrol.poses instead.
 scan:
   enabled: true

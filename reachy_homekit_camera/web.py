@@ -63,6 +63,17 @@ def handle(runtime_holder: dict, method: str, path: str, body: bytes, query: dic
         runtime.controller.settings.schedule = runtime.config.schedule
         save_config(runtime.config)
         return 200, {"ok": True}, "application/json"
+    if path == "/api/presence" and method == "POST":
+        payload = _json(body)
+        if "home" not in payload:
+            raise ApiError("Send a JSON body with home set to true or false.")
+        return 200, runtime.set_manual_presence(bool(payload.get("home"))), "application/json"
+    if path == "/api/presence/config" and method == "POST":
+        payload = _json(body)
+        try:
+            return 200, runtime.replace_presence_settings(payload), "application/json"
+        except (ConfigError, TypeError, ValueError) as exc:
+            raise ApiError(str(exc)) from exc
     if path == "/api/sensitivity" and method == "POST":
         payload = _json(body)
         value = float(payload.get("value"))

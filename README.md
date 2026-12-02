@@ -10,6 +10,7 @@ A HomeKit Secure Video camera that runs on a Reachy Mini Wireless — live view,
 - **Person tracking** and a **±90° scan** while nobody is in view (body follows the head when the yaw is large)
 - **Recordings with audio** in the Home timeline when a Home hub is present, iCloud+ is available, and Recording Options are set to Stream & Allow Recording
 - A **schedule** and the Guard switch decide when the robot is on duty; everything stays on the robot
+- Optional **Away mode**: the robot can watch listed phones on the home Wi-Fi and turn Guard and Detection on when nobody is home (or you can drive the same thing from a Home automation)
 
 Detection off means the head does not turn toward motion or sound, and HomeKit motion is not raised. Patrol continues while Guard (or the schedule) is on.
 
@@ -44,10 +45,10 @@ The Reachy Mini daemon supplies camera frames and the shared ALSA microphone. Th
 Copy the wheel to the robot and install it into the daemon's apps environment, then start the app:
 
 ```bash
-scp reachy_homekit_camera-0.1.28-py3-none-any.whl pollen@reachy-mini.local:/tmp/
+scp reachy_homekit_camera-0.1.29-py3-none-any.whl pollen@reachy-mini.local:/tmp/
 ssh pollen@reachy-mini.local
 sudo apt-get install -y ffmpeg
-/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.28-py3-none-any.whl
+/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.29-py3-none-any.whl
 # Optional Haar face detection. Stays in this venv across app reinstalls
 # (`--no-deps`) and reboots. Pin 4.x: 5.x wheels drop the Haar cascade.
 # `--no-deps` keeps the existing numpy and onnxruntime.
@@ -127,9 +128,11 @@ Typical automations (let the on-robot schedule handle hours, with no time condit
 - Last person leaves → turn Guard on
 - Someone comes home → turn Guard off
 
+That Home automation can also turn Detection on and off the same way. Away mode on the control page can do this from the robot itself (listed Wi-Fi devices, plus `POST /api/presence`). If you use both, the latest change wins. Away mode only turns a switch off if it turned that switch on itself.
+
 ## Configuration
 
-Copy [`config.example.yaml`](config.example.yaml) to `~/.config/reachy-guard/config.yaml`. The web UI writes Guard, Detection, schedule, and sensitivity back to that file. Without a file, the defaults below apply.
+Copy [`config.example.yaml`](config.example.yaml) to `~/.config/reachy-guard/config.yaml`. The web UI writes Guard, Detection, schedule, sensitivity, and Away mode settings back to that file. Without a file, the defaults below apply.
 
 The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robot, `127.0.0.1` is tried first. `robot.host`, `--host`, or `REACHY_GUARD_HOST` skips the list (use a hostname, not a hard-coded address, unless you have to). Config path: `REACHY_GUARD_CONFIG`. Data directory: `REACHY_GUARD_DATA` (default `~/.local/share/reachy-guard/`).
 
@@ -172,6 +175,9 @@ The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robo
 | `track.move_s` / `visible_s` / `repeat_s` | `0.7` / `1.5` / `60` | Move duration, time in view before locking on, and re-track cooldown |
 | `patrol.interval_s` | `20` | Used when `scan.enabled` is false |
 | `schedule.windows` | `[]` | Optional duty windows; empty means only the Guard switch |
+| `presence.auto_guard` | `false` | Turn Guard and Detection on when away, off when someone is home (only switches Away mode itself turned on) |
+| `presence.grace_s` | `300` | Seconds with no device reply before the robot decides nobody is home |
+| `presence.devices` | `[]` | Local list of `{name, address}` (hostname, address, or MAC). Keep real values in `config.yaml` only |
 | `guard.timezone` | `Europe/Amsterdam` | Time zone for the schedule |
 | `guard.motion_hold_s` | `8` | How long HomeKit motion stays TRUE after a detection |
 | `guard.alert_cooldown_s` | `25` | Minimum gap between detection events |
@@ -183,7 +189,7 @@ The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robo
 
 ## Web UI and API
 
-The page at port 8091 is a dark control panel: a live camera hero (only the image updates when a new frame arrives), Guard and Detection switches, a sensitivity slider with Less/More labels, a schedule editor, face enrollment, the HomeKit setup code and QR until the camera is paired, and a **Test recording** button. It has no login.
+The page at port 8091 is a dark control panel: a live camera hero (only the image updates when a new frame arrives), Guard and Detection switches, a sensitivity slider with Less/More labels, a schedule editor, Away mode (auto-guard when listed phones leave the home Wi-Fi), face enrollment, the HomeKit setup code and QR until the camera is paired, and a **Test recording** button. It has no login.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -235,7 +241,7 @@ The last session is written to `~/.local/share/reachy-guard/hksv-dump/` (`00-ini
 
 ```bash
 python3 -m pip install -e '.[dev]'
-python3 -m pytest          # 121 tests at 0.1.28
+python3 -m pytest          # 133 tests at 0.1.29
 python3 -m reachy_homekit_camera --mock
 ```
 

@@ -10,6 +10,7 @@ import yaml
 
 from reachy_homekit_camera.guard import Schedule, ScheduleError, Window, schedule_from_dict, window_from_dict
 from reachy_homekit_camera.host import DEFAULT_HOST, DOCUMENTED_FALLBACKS
+from reachy_homekit_camera.presence import PresenceDevice, PresenceSettings
 from reachy_homekit_camera.legacy import (
     migrate_default_dirs,
     previous_app_name,
@@ -136,6 +137,7 @@ class AppConfig:
     person: PersonConfig = field(default_factory=PersonConfig)
     track: TrackConfig = field(default_factory=TrackConfig)
     faces: FaceConfig = field(default_factory=FaceConfig)
+    presence: PresenceSettings = field(default_factory=PresenceSettings)
     web: WebConfig = field(default_factory=WebConfig)
     alert: AlertConfig = field(default_factory=AlertConfig)
     config_path: Path | None = None
@@ -202,6 +204,7 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
     faces = raw.get("faces") or {}
     web = raw.get("web") or {}
     alert = raw.get("alert") or {}
+    presence_raw = raw.get("presence") or {}
     timezone = str(guard.get("timezone") or "Europe/Amsterdam")
     schedule_raw = raw.get("schedule") if isinstance(raw.get("schedule"), dict) else {}
     edited = bool(schedule_raw.get("edited"))
@@ -293,6 +296,7 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             threshold=float(faces.get("threshold") if faces.get("threshold") is not None else 0.82),
             max_samples=int(faces.get("max_samples") or 5),
         ),
+        presence=_presence(presence_raw),
         web=WebConfig(host=str(web.get("host") or "0.0.0.0"), port=int(web.get("port") or 8091)),
         alert=AlertConfig(
             say=bool(alert.get("say", False)),
@@ -490,6 +494,14 @@ def to_dict(config: AppConfig) -> dict:
             "repeat_s": config.track.repeat_s,
         },
         "faces": {"threshold": config.faces.threshold, "max_samples": config.faces.max_samples},
+        "presence": {
+            "auto_guard": config.presence.auto_guard,
+            "grace_s": config.presence.grace_s,
+            "poll_s": config.presence.poll_s,
+            "devices": [
+                {"name": item.name, "address": item.address} for item in config.presence.devices
+            ],
+        },
         "web": {"host": config.web.host, "port": config.web.port},
         "alert": {
             "say": config.alert.say,
@@ -517,3 +529,35 @@ def replace_schedule(config: AppConfig, windows: list[dict], timezone: str | Non
     config.schedule = Schedule(timezone=tz_name, windows=parsed)
     config.schedule_edited = True
     config.guard.timezone = tz_name
+
+
+def _presence(raw: dict) -> PresenceSettings:
+    devices: list[PresenceDevice] = []
+    for item in raw.get("devices") or []:
+        if not isinstance(item, dict):
+            continue
+        address = str(item.get("address") or "").strip()
+        name = str(item.get("name") or "").strip() or address
+        if address:
+            devices.append(PresenceDevice(name=name, address=address))
+    grace = raw.get("grace_s")
+    poll = raw.get("poll_s")
+    return PresenceSettings(
+        auto_guard=bool(raw.get("auto_guard", False)),
+        grace_s=max(0.0, float(300 if grace is None else grace)),
+        poll_s=max(5.0, float(20 if poll is None else poll)),
+        devices=devices,
+    )
+
+
+def replace_presence(config: AppConfig, payload: dict) -> PresenceSettings:
+    if "auto_guard" in payload:
+        config.presence.auto_guard = bool(payload.get("auto_guard"))
+    if "grace_s" in payload:
+        config.presence.grace_s = max(0.0, float(payload.get("grace_s")))
+    if "poll_s" in payload:
+        config.presence.poll_s = max(5.0, float(payload.get("poll_s")))
+    if "devices" in payload:
+        parsed = _presence({"devices": list(payload.get("devices") or [])})
+        config.presence.devices = parsed.devices
+    return config.presence
