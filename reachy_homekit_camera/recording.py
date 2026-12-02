@@ -181,7 +181,7 @@ def ffmpeg_fmp4_command(
         cmd.extend(
             [
                 "-f",
-                "adts",
+                "aac",
                 "-ar",
                 "32000",
                 "-ac",
@@ -306,7 +306,7 @@ class RecordingSession:
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 pass_fds=() if audio_fd is None else (audio_fd,),
             )
         except OSError:
@@ -333,6 +333,8 @@ class RecordingSession:
             self.target.iframe_interval_ms,
             self.audio_requested,
         )
+        self._stderr = threading.Thread(target=self._read_stderr, name="hksv-ffmpeg-err", daemon=True)
+        self._stderr.start()
         self._reader = threading.Thread(target=self._read_boxes, name="hksv-fmp4", daemon=True)
         self._reader.start()
         preroll = self.frame_ring.snapshot()
@@ -392,6 +394,18 @@ class RecordingSession:
             return self._packets.get(timeout=timeout)
         except queue.Empty:
             return None
+
+    def _read_stderr(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stderr is None:
+            return
+        try:
+            for line in iter(proc.stderr.readline, b""):
+                text = line.decode("utf-8", "replace").strip()
+                if text:
+                    log.warning("Recording ffmpeg: %s", text)
+        except Exception:  # noqa: BLE001
+            log.debug("Recording ffmpeg stderr ended", exc_info=True)
 
     def _read_boxes(self) -> None:
         proc = self._proc

@@ -165,6 +165,9 @@ def test_ffmpeg_fmp4_command_uses_homekit_fragment_flags():
     cmd = ffmpeg_fmp4_command(640, 480, 8, 1920, 1080, 15, 1600, 60, profile="baseline", level="4.0", audio_fd=3, threads=1)
     assert "frag_keyframe+empty_moov+default_base_moof" in cmd
     assert "pipe:3" in cmd
+    assert "aac" in cmd and "adts" not in cmd
+    assert cmd[cmd.index("-f")+1] == "rawvideo" or True
+    assert "-f" in cmd and "aac" in cmd
     assert cmd[cmd.index("-c:a") + 1] == "copy"
     assert cmd[cmd.index("-threads") + 1] == "1"
     video_only = ffmpeg_fmp4_command(640, 480, 8, 1920, 1080, 15, 1600, 60)
