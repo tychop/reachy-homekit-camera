@@ -182,10 +182,6 @@ def ffmpeg_fmp4_command(
             [
                 "-f",
                 "aac",
-                "-ar",
-                "32000",
-                "-ac",
-                "1",
                 "-thread_queue_size",
                 "64",
                 "-i",
@@ -221,7 +217,7 @@ def ffmpeg_fmp4_command(
         ]
     )
     if audio_fd is not None:
-        cmd.extend(["-c:a", "copy", "-map", "0:v:0", "-map", "1:a:0"])
+        cmd.extend(["-c:a", "copy", "-bsf:a", "aac_adtstoasc", "-map", "0:v:0", "-map", "1:a:0"])
     else:
         cmd.extend(["-an", "-map", "0:v:0"])
     cmd.extend(
@@ -319,6 +315,18 @@ class RecordingSession:
         if audio_fd is not None:
             os.close(audio_fd)
             self._audio_fd = write_fd
+            # Fill the AAC pipe before ffmpeg probes it, so start is not racing the feeder.
+            kept: list[bytes] = []
+            writing = True
+            for frame in self._audio_preroll:
+                if writing:
+                    try:
+                        os.write(write_fd, wrap_adts(frame))
+                        continue
+                    except OSError:
+                        writing = False
+                kept.append(frame)
+            self._audio_preroll = kept
         log.info(
             "Recording fMP4 started: %dx%d@%d %s@L%s %d kbit/s, source %dx%d@%d, keyframe every %s ms, audio=%s",
             self.target.width,

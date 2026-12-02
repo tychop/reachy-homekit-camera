@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import threading
 import time
 from types import SimpleNamespace
@@ -161,14 +162,83 @@ def test_recording_session_init_segment_matches_the_selected_size():
         session.close()
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_recording_session_init_segment_includes_aac():
+    from reachy_homekit_camera.audio import AdtsParser
+
+    adts = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=32000:cl=mono",
+            "-t",
+            "2",
+            "-c:a",
+            "aac",
+            "-profile:a",
+            "aac_low",
+            "-b:a",
+            "32k",
+            "-f",
+            "adts",
+            "pipe:1",
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+    frames = AdtsParser().feed(adts)
+    assert frames, "could not parse silent AAC for the test"
+
+    ring = FrameRing(4.0, 8)
+    for _ in range(24):
+        ring.push(np.zeros((120, 160, 3), dtype=np.uint8))
+    target = selected_video(
+        SimpleNamespace(
+            recording=SimpleNamespace(media_containers=[SimpleNamespace(fragment_length_ms=4000)]),
+            video=SimpleNamespace(
+                profile=0,
+                level=2,
+                bitrate_kbps=200,
+                iframe_interval_ms=4000,
+                attributes=[SimpleNamespace(width=320, height=240, frame_rate=15)],
+            ),
+        )
+    )
+    session = RecordingSession(
+        frame_ring=ring,
+        source_width=160,
+        source_height=120,
+        source_fps=8,
+        target=target,
+        audio=True,
+        prebuffer_s=4.0,
+        audio_preroll=frames,
+    )
+    assert session.start()
+    try:
+        packet = session.next_packet(timeout=8.0)
+        assert packet is not None and packet.data, "ffmpeg did not produce an initialization segment"
+        info = describe_segment(packet.data)
+        assert info["boxes"].startswith("ftyp,moov")
+        assert b"mp4a" in packet.data and b"esds" in packet.data and b"avcC" in packet.data
+        assert info["width"] == 320 and info["height"] == 240
+    finally:
+        session.close()
+
+
 def test_ffmpeg_fmp4_command_uses_homekit_fragment_flags():
     cmd = ffmpeg_fmp4_command(640, 480, 8, 1920, 1080, 15, 1600, 60, profile="baseline", level="4.0", audio_fd=3, threads=1)
     assert "frag_keyframe+empty_moov+default_base_moof" in cmd
     assert "pipe:3" in cmd
-    assert "aac" in cmd and "adts" not in cmd
-    assert cmd[cmd.index("-f")+1] == "rawvideo" or True
-    assert "-f" in cmd and "aac" in cmd
+    assert cmd[cmd.index("-f", cmd.index("pipe:0")) + 1] == "aac"
+    assert "adts" not in cmd and "-ar" not in cmd and "-ac" not in cmd
     assert cmd[cmd.index("-c:a") + 1] == "copy"
+    assert cmd[cmd.index("-bsf:a") + 1] == "aac_adtstoasc"
     assert cmd[cmd.index("-threads") + 1] == "1"
     video_only = ffmpeg_fmp4_command(640, 480, 8, 1920, 1080, 15, 1600, 60)
     assert "-an" in video_only
