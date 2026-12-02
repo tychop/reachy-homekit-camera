@@ -19,7 +19,7 @@ class AudioTrack:
     """AAC audio track: AudioSpecificConfig bytes, sample rate in Hz, channel count."""
 
     config: bytes
-    sample_rate: int = 16_000
+    sample_rate: int = 32_000
     channels: int = 1
 
 

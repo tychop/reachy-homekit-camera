@@ -88,12 +88,12 @@ class ReachyCamera(Camera):
             required = [VideoAttributes(w, h, fps) for (w, h) in ((1920, 1080), (1280, 720)) for fps in (15, 30)]
             item.attributes = required + [a for a in own if (a.width, a.height) not in {(1920, 1080), (1280, 720)}]
         if self.runtime.audio_enabled:
-            # Exactly what the always-on AAC encoder produces: AAC-LC, mono, 16 kHz.
+            # Exactly what the always-on AAC encoder produces: AAC-LC, mono, 32 kHz (see audio.AAC_SAMPLE_RATE).
             audio = [
                 AudioCodecConfiguration(
                     codec_type=AudioCodecType.AAC_LC,
                     channels=1,
-                    sample_rate=AudioSampleRate.KHZ_16,
+                    sample_rate=AudioSampleRate.KHZ_32,
                     max_audio_bitrate_kbps=32,
                 )
             ]

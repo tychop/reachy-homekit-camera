@@ -23,7 +23,7 @@ def adts_frame(payload: bytes) -> bytes:
         [
             0xFF,
             0xF1,  # MPEG-4, layer 0, no CRC
-            (1 << 6) | (8 << 2),  # AAC-LC, 16 kHz
+            (1 << 6) | (5 << 2),  # AAC-LC, 32 kHz
             (1 << 6) | (length >> 11),  # mono
             (length >> 3) & 0xFF,
             ((length & 0x7) << 5) | 0x1F,
@@ -54,8 +54,16 @@ def test_adts_parser_splits_frames_across_chunk_boundaries():
     assert frames[:2] == [b"abc", b"defgh"]
 
 
-def test_audio_specific_config_is_aac_lc_16khz_mono():
-    assert audio_specific_config() == bytes([0x14, 0x08])
+def test_audio_specific_config_is_aac_lc_32khz_mono():
+    assert audio_specific_config() == bytes([0x12, 0x88])
+
+
+def test_aac_encoder_resamples_the_16khz_capture_to_32khz():
+    from reachy_homekit_camera.audio import aac_command
+
+    command = aac_command("dev")
+    assert command[command.index("-ar") + 1] == "32000"
+    assert command[command.index("-sample_rate") + 1] == "16000"
 
 
 def test_opus_command_uses_the_negotiated_srtp_parameters():
@@ -92,7 +100,7 @@ def test_init_segment_has_an_aac_track_only_when_asked():
 def test_fragment_places_audio_after_video_with_matching_offsets():
     video = [FrameSample(b"V" * 10, 11250, True), FrameSample(b"v" * 6, 11250, False)]
     audio = [FrameSample(b"A" * 4, 1024, True), FrameSample(b"B" * 3, 1024, True)]
-    fragment = build_fragment(3, 90_000, video, 16_000, audio)
+    fragment = build_fragment(3, 90_000, video, 32_000, audio)
     boxes = list(iter_boxes(fragment))
     assert [tag for tag, _ in boxes] == [b"moof", b"mdat"]
     assert boxes[1][1] == b"V" * 10 + b"v" * 6 + b"A" * 4 + b"B" * 3
@@ -179,7 +187,7 @@ def test_muxed_file_is_readable_with_both_streams(tmp_path):
         check=True,
     )
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "6", "-ac", "1",
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=32000", "-t", "6", "-ac", "1",
          "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "32k", "-f", "adts", str(audio)],
         check=True,
     )

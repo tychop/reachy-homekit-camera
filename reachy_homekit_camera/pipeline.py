@@ -7,7 +7,8 @@ import queue
 import threading
 from collections import deque
 
-from reachy_homekit_camera.audio import AAC_FRAME_SAMPLES, SAMPLE_RATE, audio_specific_config
+from reachy_homekit_camera.audio import AAC_FRAME_SAMPLES, audio_specific_config
+from reachy_homekit_camera.audio import AAC_SAMPLE_RATE as SAMPLE_RATE
 from reachy_homekit_camera.fmp4 import (
     AudioTrack,
     FrameSample,
@@ -97,7 +98,7 @@ class Pipeline:
                 self._live.remove(q)
 
     def push_audio(self, frame: bytes) -> None:
-        """One raw AAC-LC frame (1024 samples at 16 kHz)."""
+        """One raw AAC-LC frame (1024 samples at 32 kHz)."""
 
         if not self.audio_enabled:
             return

@@ -54,7 +54,7 @@ def test_camera_advertises_aac_lc_recording_audio_and_opus_live_audio(tmp_path, 
         options = camera_options(runtime)
         _general, _video, audio = camera._default_recording_configs(options)
         assert [(item.codec_type.name, item.channels, item.sample_rate) for item in audio] == [
-            ("AAC_LC", 1, AudioSampleRate.KHZ_16)
+            ("AAC_LC", 1, AudioSampleRate.KHZ_32)
         ]
         assert options["audio"]["codecs"][0]["type"] == "OPUS"
         assert options["recording_audio"] is True
@@ -124,5 +124,24 @@ def test_changed_recording_offer_bumps_the_homekit_configuration_number_once(tmp
     try:
         assert driver.state.config_version == versions[0] + 1
         assert (tmp_path / "recording-offer.sha").read_text().strip() != "old"
+    finally:
+        driver.loop.close()
+
+
+def test_recording_audio_offer_matches_hap_nodejs_byte_for_byte(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    if not runtime.audio_enabled:
+        pytest.skip("ffmpeg is not installed")
+    driver, camera, _switch = make_driver(runtime)
+    try:
+        recording = camera.get_service("CameraRecordingManagement")
+        audio = base64_to_bytes(recording.get_characteristic("SupportedAudioRecordingConfiguration").value)
+        # HAP-NodeJS tlv.encode for {type: AAC_LC, audioChannels: 1, bitrateMode: VARIABLE, samplerate: KHZ_32},
+        # the only recording audio homebridge-camera-ffmpeg and Scrypted offer.
+        assert audio.hex(" ") == "01 0e 01 01 00 02 09 01 01 01 02 01 00 03 01 03"
+        general = base64_to_bytes(recording.get_characteristic("SupportedCameraRecordingConfiguration").value)
+        # prebuffer 4000 ms (int32), triggers motion (8 bytes), fragmented MP4 with a 2000 ms fragment.
+        assert general.hex(" ") == "01 04 a0 0f 00 00 02 08 01 00 00 00 00 00 00 00 03 0b 01 01 00 02 06 01 04 d0 07 00 00"
     finally:
         driver.loop.close()

@@ -23,9 +23,13 @@ from collections.abc import Callable
 log = logging.getLogger("reachy_guard.audio")
 
 SAMPLE_RATE = 16_000
+# HomeKit Secure Video recordings use AAC-LC at 32 kHz. HAP-NodeJS based cameras that record
+# (homebridge-camera-ffmpeg, Scrypted) offer only that rate; with 16 kHz the hub never selected a
+# recording configuration. The microphone is still captured at 16 kHz and resampled for AAC.
+AAC_SAMPLE_RATE = 32_000
 AAC_FRAME_SAMPLES = 1024
-# MPEG-4 sampling frequency index for 16 kHz.
-_ADTS_RATE_INDEX = 8
+# MPEG-4 sampling frequency index for 32 kHz.
+_ADTS_RATE_INDEX = 5
 OPUS_FRAME_MS = (10, 20, 40, 60)
 
 
@@ -100,7 +104,7 @@ def opus_rtp_command(device: str, stream: dict, address: str) -> list[str]:
 
 
 def aac_command(device: str) -> list[str]:
-    """ffmpeg command: microphone to AAC-LC (mono, 16 kHz) as an ADTS stream on stdout."""
+    """ffmpeg command: microphone to AAC-LC (mono, 32 kHz) as an ADTS stream on stdout."""
 
     return [
         "ffmpeg",
@@ -109,6 +113,8 @@ def aac_command(device: str) -> list[str]:
         "error",
         *capture_input(device),
         "-vn",
+        "-ar",
+        str(AAC_SAMPLE_RATE),
         "-c:a",
         "aac",
         "-profile:a",
@@ -245,7 +251,7 @@ def _terminate(proc: subprocess.Popen) -> None:
 
 
 def audio_specific_config() -> bytes:
-    """AudioSpecificConfig for AAC-LC, 16 kHz, mono (what AacCapture produces)."""
+    """AudioSpecificConfig for AAC-LC, 32 kHz, mono (what AacCapture produces)."""
 
     value = (2 << 11) | (_ADTS_RATE_INDEX << 7) | (1 << 3)
     return value.to_bytes(2, "big")

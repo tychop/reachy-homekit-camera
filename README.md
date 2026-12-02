@@ -196,7 +196,7 @@ Not tested in this workspace:
 The microphone is read from the shared ALSA capture `reachymini_audio_src` (a `dsnoop` device from the robot's `/etc/asound.conf`), so it works while the daemon has the audio card open. Nothing is ever played.
 
 - **Live view:** one extra ffmpeg per viewing session encodes Opus (16 kHz mono, 24 kbit/s) and sends it as SRTP to the audio port the Home app negotiated.
-- **HKSV recordings:** one always-on ffmpeg encodes AAC-LC (16 kHz mono, 32 kbit/s) into the prebuffer. Fragments carry the audio track when the Home app's "Record audio" setting for the camera is on. Otherwise recordings stay video only.
+- **HKSV recordings:** one always-on ffmpeg encodes AAC-LC (32 kHz mono, 32 kbit/s, resampled from the 16 kHz capture) into the prebuffer. 32 kHz is the only recording rate that HAP-NodeJS cameras with working recordings (homebridge-camera-ffmpeg, Scrypted) offer; with 16 kHz the hub never selected a recording configuration. Fragments carry the audio track when the Home app's "Record audio" setting for the camera is on. Otherwise recordings stay video only.
 - **Config:** `camera.audio: false` turns all of it off. `camera.audio_device` changes the ALSA device.
 - `GET /api/status` has an `audio` block with `enabled`, `running`, and `error`.
 
