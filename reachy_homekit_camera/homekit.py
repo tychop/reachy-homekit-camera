@@ -153,61 +153,29 @@ class ReachyCamera(Camera):
         if session is None:
             log.warning("Could not start a recording encode for stream %s", stream_id)
             return
-        subscription = None
-        init = None
-        preroll: list[bytes] = []
         try:
-            # HAP-NodeJS: first packet is mediaInitialization, then mediaFragment
-            # packets starting with the prebuffer. Wait until the init segment
-            # matches the selected audio (mp4a when Record audio is on) and a
-            # keyframe-aligned ~4 s preroll is available.
-            progress = session.ready()
-            for _ in range(60):
-                progress = session.ready()
-                if progress.get("ready"):
-                    break
-                await asyncio.sleep(0.1)
-            if not progress.get("ready"):
-                log.warning(
-                    "Recording stream %s was not ready in time: init=%s audio=%s mp4a=%s preroll=%.2fs",
-                    stream_id,
-                    progress.get("init"),
-                    progress.get("audio"),
-                    progress.get("has_mp4a"),
-                    progress.get("preroll_s") or 0.0,
-                )
-                return
-            init, preroll, subscription = session.subscribe()
-            if subscription is None or init is None or not preroll:
-                log.warning(
-                    "Recording stream %s subscribe missed the preroll (init=%s fragments=%d)",
-                    stream_id,
-                    init is not None,
-                    len(preroll),
-                )
-                return
-            info = describe_segment(init)
-            log.info(
-                "Recording stream %s mediaInitialization %s bytes boxes=%s size=%sx%s mp4a=%s, %d preroll fragment(s)",
-                stream_id,
-                info.get("bytes"),
-                info.get("boxes"),
-                info.get("width"),
-                info.get("height"),
-                b"mp4a" in init,
-                len(preroll),
-            )
-            yield RecordingPacket(data=init)
-            for fragment in preroll:
-                yield RecordingPacket(data=fragment)
+            first = True
             while True:
-                item = await asyncio.to_thread(subscription.queue.get)
-                if item is None:
+                packet = await asyncio.to_thread(session.next_packet)
+                if packet is None:
                     return
-                yield RecordingPacket(data=item)
+                if first:
+                    info = describe_segment(packet.data)
+                    log.info(
+                        "Recording stream %s mediaInitialization %s bytes boxes=%s size=%sx%s mp4a=%s",
+                        stream_id,
+                        info.get("bytes"),
+                        info.get("boxes"),
+                        info.get("width"),
+                        info.get("height"),
+                        b"mp4a" in packet.data,
+                    )
+                    first = False
+                # An empty last packet is ffmpeg ending; the hub usually closes the stream itself.
+                if not packet.data and packet.is_last:
+                    return
+                yield RecordingPacket(data=packet.data, is_last=False)
         finally:
-            if subscription is not None:
-                session.unsubscribe(subscription)
             self.runtime.close_recording_session(session)
 
     def publish_motion(self, detected: bool) -> None:

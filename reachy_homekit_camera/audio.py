@@ -250,7 +250,29 @@ def _terminate(proc: subprocess.Popen) -> None:
         proc.wait(timeout=1)
 
 
+def wrap_adts(frame: bytes, sample_rate: int = AAC_SAMPLE_RATE, channels: int = 1) -> bytes:
+    """Wrap one raw AAC-LC frame in a 7-byte ADTS header, for an ffmpeg ADTS input."""
+
+    if sample_rate != AAC_SAMPLE_RATE:
+        raise ValueError("wrap_adts only builds a 32 kHz header, the HKSV recording rate.")
+    length = 7 + len(frame)
+    profile = 1  # AAC LC (MPEG-4 object type 2)
+    header = bytes(
+        [
+            0xFF,
+            0xF1,
+            ((profile & 0x03) << 6) | (_ADTS_RATE_INDEX << 2) | ((channels >> 2) & 0x01),
+            ((channels & 0x03) << 6) | ((length >> 11) & 0x03),
+            (length >> 3) & 0xFF,
+            ((length & 0x07) << 5) | 0x1F,
+            0xFC,
+        ]
+    )
+    return header + frame
+
+
 def audio_specific_config() -> bytes:
+
     """AudioSpecificConfig for AAC-LC, 32 kHz, mono (what AacCapture produces)."""
 
     value = (2 << 11) | (_ADTS_RATE_INDEX << 7) | (1 << 3)

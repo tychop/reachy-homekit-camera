@@ -10,10 +10,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from reachy_homekit_camera.audio import wrap_adts, AdtsParser
 from reachy_homekit_camera.encoder import ffmpeg_video_command
+from reachy_homekit_camera.recording import FrameRing, RecordingSession, ffmpeg_fmp4_command, selected_video
 from reachy_homekit_camera.fmp4 import build_init_segment, describe_segment
 from reachy_homekit_camera.homekit_access import AccessLog
-from reachy_homekit_camera.recording import FrameRing, RecordingSession, selected_video
 
 
 def test_ffmpeg_command_scales_to_the_selected_size():
@@ -125,8 +126,8 @@ def test_test_recording_pushes_motion_and_leaves_the_switches(tmp_path, monkeypa
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 def test_recording_session_init_segment_matches_the_selected_size():
-    ring = FrameRing(1.0, 8)
-    for _ in range(16):
+    ring = FrameRing(4.0, 8)
+    for _ in range(24):
         ring.push(np.zeros((480, 640, 3), dtype=np.uint8))
     target = selected_video(
         SimpleNamespace(
@@ -151,20 +152,31 @@ def test_recording_session_init_segment_matches_the_selected_size():
     )
     assert session.start()
     try:
-        init = None
-        for _ in range(50):
-            init, preroll, subscription = session.subscribe()
-            if init:
-                session.unsubscribe(subscription)
-                break
-            session.unsubscribe(subscription)
-            time.sleep(0.1)
-        assert init, "ffmpeg did not produce an initialization segment"
-        info = describe_segment(init)
+        packet = session.next_packet(timeout=8.0)
+        assert packet is not None and packet.data, "ffmpeg did not produce an initialization segment"
+        info = describe_segment(packet.data)
         assert info["boxes"].startswith("ftyp,moov")
         assert info["width"] == 1280 and info["height"] == 720
     finally:
         session.close()
+
+
+def test_ffmpeg_fmp4_command_uses_homekit_fragment_flags():
+    cmd = ffmpeg_fmp4_command(640, 480, 8, 1920, 1080, 15, 1600, 60, profile="baseline", level="4.0", audio_fd=3, threads=1)
+    assert "frag_keyframe+empty_moov+default_base_moof" in cmd
+    assert "pipe:3" in cmd
+    assert cmd[cmd.index("-c:a") + 1] == "copy"
+    assert cmd[cmd.index("-threads") + 1] == "1"
+    video_only = ffmpeg_fmp4_command(640, 480, 8, 1920, 1080, 15, 1600, 60)
+    assert "-an" in video_only
+    assert "pipe:3" not in video_only
+
+
+def test_wrap_adts_round_trips_a_raw_aac_frame():
+    raw = bytes(range(16))
+    packet = wrap_adts(raw)
+    assert packet[0] == 0xFF and packet[1] == 0xF1
+    assert AdtsParser().feed(packet) == [raw]
 
 
 def test_recording_progress_waits_for_audio_and_a_full_preroll():

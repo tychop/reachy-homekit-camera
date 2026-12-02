@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from reachy_homekit_camera.aiming import PITCH_MAX_DEG, PITCH_MIN_DEG, TURN_S, absolute_look
-from reachy_homekit_camera.audio import AacCapture, ffmpeg_available as audio_available
+from reachy_homekit_camera.audio import AAC_FRAME_SAMPLES, AAC_SAMPLE_RATE, AacCapture, ffmpeg_available as audio_available
 from reachy_homekit_camera.config import AppConfig
 from reachy_homekit_camera.controller import GuardController, GuardSettings
 from reachy_homekit_camera.encoder import H264Encoder, RtpSender, ffmpeg_available
@@ -67,6 +68,7 @@ class Runtime:
             camera.fps, camera.prebuffer_s, camera.fragment_s, camera.width, camera.height, audio=self.audio_enabled
         )
         self.frame_ring = FrameRing(max(4.0, camera.prebuffer_s), camera.fps)
+        self.audio_ring: deque = deque(maxlen=int(8 * AAC_SAMPLE_RATE / AAC_FRAME_SAMPLES) + 8)
         self.audio = AacCapture(camera.audio_device, self._push_audio) if self.audio_enabled else None
         self._recording_session: RecordingSession | None = None
         self._test_motion_until = 0.0
@@ -139,6 +141,7 @@ class Runtime:
             char.set_value(self.detection_on)
 
     def _push_audio(self, frame: bytes) -> None:
+        self.audio_ring.append(frame)
         self.pipeline.push_audio(frame)
         session = self._recording_session
         if session is not None:
@@ -182,6 +185,7 @@ class Runtime:
             target=target,
             audio=bool(audio),
             prebuffer_s=max(4.0, camera.prebuffer_s),
+            audio_preroll=list(self.audio_ring),
         )
         if not session.start():
             return None
