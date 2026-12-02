@@ -227,6 +227,13 @@ function render(status) {
   setText("fact-latest", event || "nothing yet");
   setText("fact-face", face);
   setText("fact-detector", status.detector);
+  if ($("faces-hint")) {
+    if (status.detector === "haar") {
+      setText("faces-hint", "OpenCV Haar is active. Enrollment and recognition look for a face anywhere in the picture. Wake the robot first if the image is dark.");
+    } else {
+      setText("faces-hint", "OpenCV is not installed, so enrollment uses the center of the picture. Wake the robot first if the image is dark.");
+    }
+  }
   setText("fact-encoder", status.encoder.ffmpeg ? (status.encoder.running ? "running" : "ready") : "ffmpeg missing");
 
   if (!ui.scheduleLoaded) {
@@ -248,9 +255,8 @@ function render(status) {
     const pct = String(Math.round(status.sensitivity * 100));
     if (slider.value !== pct) {
       slider.value = pct;
-      slider.setAttribute("aria-valuenow", pct);
-      setText("sensitivity-label", pct + "%");
     }
+    setSensitivityFill(slider.value);
   }
 
   renderFaces(status.faces);
@@ -316,14 +322,22 @@ $("detection").addEventListener("click", async () => {
   catch (error) { showError(error); }
 });
 
+function setSensitivityFill(value) {
+  const slider = $("sensitivity");
+  const pct = String(Math.round(Number(value)));
+  slider.style.setProperty("--fill", pct + "%");
+  slider.setAttribute("aria-valuenow", pct);
+  setText("sensitivity-label", pct + "%");
+}
+
 const slider = $("sensitivity");
+setSensitivityFill(slider.value);
 slider.addEventListener("input", () => {
   ui.sensitivityDirty = true;
-  setText("sensitivity-label", slider.value + "%");
-  slider.setAttribute("aria-valuenow", slider.value);
+  setSensitivityFill(slider.value);
 });
 slider.addEventListener("change", async () => {
-  setText("sensitivity-label", slider.value + "%");
+  setSensitivityFill(slider.value);
   await saveSensitivity(Number(slider.value));
   ui.sensitivityDirty = false;
 });

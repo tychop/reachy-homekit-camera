@@ -32,3 +32,15 @@ def test_snapshot_is_preloaded_before_the_visible_image_changes():
     assert 'view.src = "/api/snapshot.jpg?ts="' not in js
     assert "refreshFrame" in js
     assert "pollStatus" in js
+
+
+def test_sensitivity_slider_has_visible_track_styles():
+    css = _read("app.css")
+    js = _read("app.js")
+    assert "::-webkit-slider-runnable-track" in css
+    assert "::-moz-range-track" in css
+    assert "::-moz-range-progress" in css
+    assert "--fill" in css
+    assert "setSensitivityFill" in js
+    html = _read("index.html")
+    assert "stack-lower" in html

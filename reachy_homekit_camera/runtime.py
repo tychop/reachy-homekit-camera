@@ -661,7 +661,9 @@ class Runtime:
 
     def _alert(self, mono: float, frame, decision) -> None:
         hit = FaceHit(None, False, 0.0)
-        if frame is not None:
+        # Haar is relatively expensive (~90 ms on 640x480). Run it only when
+        # the person detector already found someone, not on every motion tick.
+        if frame is not None and getattr(decision, "person", False):
             try:
                 embedding = self.face_encoder.embed(frame)
                 hit = self.gallery.match(embedding)

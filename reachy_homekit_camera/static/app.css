@@ -90,8 +90,13 @@ main {
   padding-bottom: 4rem;
 }
 .stack { display: grid; gap: 1rem; }
+.stack-lower {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
 
-.hero { position: sticky; top: 0.8rem; }
+.hero { position: relative; }
 .viewport {
   position: relative;
   aspect-ratio: 4 / 3;
@@ -229,30 +234,62 @@ main {
 .slider-ends span:last-child { text-align: right; }
 #sensitivity-label { color: var(--text); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 input[type="range"] {
+  --fill: 55%;
+  --track: #2c3344;
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 0.4rem;
-  border-radius: 999px;
-  background: linear-gradient(90, #3a4256, var(--accent));
+  height: 1.35rem;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
   outline: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 0.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(
+    to right,
+    var(--accent) 0 var(--fill),
+    var(--track) var(--fill) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 1.2rem;
-  height: 1.2rem;
+  appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: -0.38rem;
   border-radius: 50%;
   background: #fff;
   border: 0;
-  box-shadow: 0 0 0 4px rgba(240, 180, 41, 0.25);
+  box-shadow: 0 0 0 4px rgba(240, 180, 41, 0.28), 0 2px 6px rgba(0, 0, 0, 0.4);
   cursor: pointer;
 }
+input[type="range"]::-moz-range-track {
+  height: 0.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--track);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+input[type="range"]::-moz-range-progress {
+  height: 0.55rem;
+  border-radius: 999px;
+  border: 0;
+  background: var(--accent);
+}
 input[type="range"]::-moz-range-thumb {
-  width: 1.2rem;
-  height: 1.2rem;
+  width: 1.25rem;
+  height: 1.25rem;
   border-radius: 50%;
   background: #fff;
   border: 0;
+  box-shadow: 0 0 0 4px rgba(240, 180, 41, 0.28), 0 2px 6px rgba(0, 0, 0, 0.4);
   cursor: pointer;
 }
 
@@ -355,6 +392,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 
 @media (max-width: 860px) {
   main { grid-template-columns: 1fr; }
+  .stack-lower { grid-template-columns: 1fr; }
   .hero { position: static; }
   .top { align-items: flex-start; }
   h1 { font-size: 1.7rem; }

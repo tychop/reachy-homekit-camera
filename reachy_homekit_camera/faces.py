@@ -9,6 +9,7 @@ the detector. No network and no model download.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import uuid
 from dataclasses import dataclass
@@ -16,6 +17,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+
+
+def opencv_available() -> bool:
+    return importlib.util.find_spec("cv2") is not None
 
 
 @dataclass
@@ -77,7 +82,7 @@ class Gallery:
         if not clean:
             raise ValueError("A name is required.")
         if not embedding:
-            raise ValueError("Lege embedding.")
+            raise ValueError("Empty embedding.")
         existing = next((person for person in self.people if person.name.lower() == clean.lower()), None)
         if existing is None:
             existing = Person(
@@ -163,31 +168,50 @@ def embed_bgr(frame: np.ndarray, box: tuple[int, int, int, int] | None = None) -
 
 
 class FaceEncoder:
-    """Detects one face and builds an embedding. Uses OpenCV when it is installed."""
+    """Detects one face and builds an embedding. Uses OpenCV when it is installed.
+
+    OpenCV is imported on first use, not at construction, so the app starts
+    without it. Haar runs only when embed() is called — enrollment and
+    recognition of a detected person — not on every camera frame.
+    """
 
     def __init__(self) -> None:
         self._cascade = None
-        self.detector = "center"
+        self._cv2 = None
+        self._loaded = False
+        self.detector = "haar" if opencv_available() else "center"
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        if self.detector != "haar":
+            return
         try:
             import cv2
 
             path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
             cascade = cv2.CascadeClassifier(path)
-            if not cascade.empty():
-                self._cascade = cascade
-                self._cv2 = cv2
-                self.detector = "haar"
-        except Exception:  # noqa: BLE001 - optionele dependency
+            if cascade.empty():
+                self.detector = "center"
+                return
+            self._cascade = cascade
+            self._cv2 = cv2
+        except Exception:  # noqa: BLE001 - optional dependency
             self._cascade = None
+            self._cv2 = None
+            self.detector = "center"
 
     def embed(self, frame: np.ndarray) -> list[float] | None:
+        self._load()
         box = self.detect(frame)
         if self.detector == "haar" and box is None:
             return None
         return embed_bgr(frame, box)
 
     def detect(self, frame: np.ndarray) -> tuple[int, int, int, int] | None:
-        if self._cascade is None:
+        self._load()
+        if self._cascade is None or self._cv2 is None:
             return None
         gray = self._cv2.cvtColor(frame, self._cv2.COLOR_BGR2GRAY)
         found = self._cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40))

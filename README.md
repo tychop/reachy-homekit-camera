@@ -37,17 +37,21 @@ The Reachy Mini daemon supplies camera frames and the shared ALSA microphone. Th
 - `ffmpeg` with libx264 on the robot (live view and recordings need it; snapshots, motion, and the switches work without it)
 - Python 3.10+ and HAP-python 5.1 or newer
 - Optional: `onnxruntime` for person detection and tracking (already in the robot's apps virtualenv). Without it, the guard falls back to motion only.
-- Optional: `opencv-python-headless` for Haar face detection when enrolling faces. Without it, enrollment uses a center crop.
+- Optional: `opencv-python-headless` 4.x (`pip install 'reachy-homekit-camera[faces]'`, or into `/venvs/apps_venv` so it survives app wheel reinstalls and reboot) for Haar face detection when enrolling or recognizing a person. Use 4.x, not 5.x (5.x drops the Haar cascade). Install with `--no-deps` on the robot so numpy and onnxruntime stay as they are. Without OpenCV, enrollment uses a center crop.
 
 ## Install
 
 Copy the wheel to the robot and install it into the daemon's apps environment, then start the app:
 
 ```bash
-scp reachy_homekit_camera-0.1.27-py3-none-any.whl pollen@reachy-mini.local:/tmp/
+scp reachy_homekit_camera-0.1.28-py3-none-any.whl pollen@reachy-mini.local:/tmp/
 ssh pollen@reachy-mini.local
 sudo apt-get install -y ffmpeg
-/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.27-py3-none-any.whl
+/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.28-py3-none-any.whl
+# Optional Haar face detection. Stays in this venv across app reinstalls
+# (`--no-deps`) and reboots. Pin 4.x: 5.x wheels drop the Haar cascade.
+# `--no-deps` keeps the existing numpy and onnxruntime.
+/venvs/apps_venv/bin/pip install 'opencv-python-headless>=4.8,<5' --no-deps
 curl -X POST http://127.0.0.1:8000/api/apps/start-app/reachy_homekit_camera
 ```
 
@@ -231,7 +235,7 @@ The last session is written to `~/.local/share/reachy-guard/hksv-dump/` (`00-ini
 
 ```bash
 python3 -m pip install -e '.[dev]'
-python3 -m pytest          # 118 tests at 0.1.27
+python3 -m pytest          # 121 tests at 0.1.28
 python3 -m reachy_homekit_camera --mock
 ```
 
@@ -258,7 +262,7 @@ There is no robot and no Home hub in the CI workspace. Tests cover the schedule 
 
 - This is not an Apple-certified accessory. A hub update can change what is accepted. HAP-python 5.1+ implements classic HKSV, not the experimental WebRTC path.
 - **720p@15 recording** is lighter than 1080p but still uses most of a core (~68% in a measured 15 s clip, versus ~110% at 1080p@15). The encoder runs at lower niceness so the detector keeps priority. The live 640×480@8 stream is cheap. The offer is 720p@15 only; a real hub selected that after a configuration-number bump, without 1080p in the list.
-- **Face recognition** is a household matcher: Haar (if OpenCV is installed) plus a 16×16 cosine on a gray crop, up to five samples per person, no cloud model. Without OpenCV it uses a center crop, which is only useful for a tightly framed photo or the mock.
+- **Face recognition** is a household matcher: Haar (if OpenCV 4.x is installed) plus a 16×16 cosine on a gray crop, up to five samples per person, no cloud model. Haar runs only when you enroll a face and when the person detector has already found someone, not on every frame. Without OpenCV it uses a center crop, which is only useful for a tightly framed photo or the mock.
 - Person detection downloads YOLOX-nano once into the data directory (Apache-2.0, SHA-256 checked) and then stays offline.
 - Colors assume the camera is BGR. If the SDK ever delivers RGB, colors in Home will be swapped.
 - The web UI has no login. Anyone on the LAN can see the setup code until pairing and can enroll faces.

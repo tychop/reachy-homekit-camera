@@ -32,7 +32,7 @@
       </div>
     </section>
 
-    <div class="stack">
+    <div class="stack stack-primary">
       <section class="card" id="card-switches" aria-labelledby="switches-title">
         <h2 id="switches-title" class="visually-hidden">Guarding</h2>
         <div class="switch-row">
@@ -79,6 +79,9 @@
         </label>
       </section>
 
+    </div>
+
+    <div class="stack stack-lower">
       <section class="card" aria-labelledby="schedule-title">
         <h2 id="schedule-title">Schedule</h2>
         <p class="hint">Time zone <span id="tz">Europe/Amsterdam</span>. An end time before the start time runs past midnight. With no window, only the Guard switch counts.</p>
@@ -91,7 +94,7 @@
 
       <section class="card" aria-labelledby="faces-title">
         <h2 id="faces-title">Faces</h2>
-        <p class="hint">Names are stored only on the robot. Without OpenCV, enrollment uses the center of the picture. Wake the robot first if the image is dark.</p>
+        <p class="hint" id="faces-hint">Names are stored only on the robot. Without OpenCV, enrollment uses the center of the picture. Wake the robot first if the image is dark.</p>
         <form id="enroll" class="inline">
           <input id="person-name" name="name" placeholder="Name" autocomplete="name" />
           <button class="primary" type="submit">Enroll from the picture</button>
