@@ -192,13 +192,16 @@ Uncertain, so isolated:
 
 There is no Reachy and no Apple home hub in this workspace. What is tested: the switch or the schedule, the mask during the robot’s own movement, direction of arrival to yaw, the prebuffer, fMP4 boxes, faces on synthetic images, and that the HAP camera advertises the recording service, the motion sensor, and the switches with a 4 s prebuffer.
 
-Not tested in this workspace:
+The automated tests in this workspace still do not cover a real robot or Apple home hub. On a Reachy Mini Wireless paired as a standalone camera, a real Home hub has since confirmed:
 
-- Pairing, live view, and a real HKSV clip in iCloud
-- Secure Video with the standalone camera on real hubs is expected to work but was not yet confirmed here (with the bridge it never did).
+- Pairing, live view with microphone audio (Opus over SRTP), and HomeKit Secure Video clips in the Home timeline, including recording audio (AAC-LC) when Record Audio is on
+- The hub selecting 1920×1080@15 and closing the data stream with `NORMAL`
+
+Still not exercised in this workspace, and not claimed from the hardware trial:
+
 - Heat, Wi-Fi contention between the daemon WebRTC and the HomeKit RTP, and motor wear from patrol
 - Whether `look_at_image` is calibrated on your daemon version (otherwise the yaw fallback path)
-- Colors (BGR/RGB), and whether the Home app plays the microphone audio (Opus over SRTP) and a hub accepts the AAC track in HKSV clips. The audio paths were tested on the robot against a local receiver and with ffprobe, not against a hub
+- Colors (BGR/RGB) if the SDK ever delivers RGB instead of BGR
 
 ## Audio
 
