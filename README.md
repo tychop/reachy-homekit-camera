@@ -44,10 +44,10 @@ The Reachy Mini daemon supplies camera frames and the shared ALSA microphone. Th
 Copy the wheel to the robot and install it into the daemon's apps environment, then start the app:
 
 ```bash
-scp reachy_homekit_camera-0.1.24-py3-none-any.whl pollen@reachy-mini.local:/tmp/
+scp reachy_homekit_camera-0.1.25-py3-none-any.whl pollen@reachy-mini.local:/tmp/
 ssh pollen@reachy-mini.local
 sudo apt-get install -y ffmpeg
-/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.24-py3-none-any.whl
+/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.25-py3-none-any.whl
 curl -X POST http://127.0.0.1:8000/api/apps/start-app/reachy_homekit_camera
 ```
 
@@ -204,7 +204,7 @@ A detection also stores a small JPEG in `~/.local/share/reachy-guard/events/` (t
 
 The accessory offers 320×240@15, 640×480@30, and 720p / 1080p at 15 and 30, with 4000 ms fragments — the set Home hubs actually select. A real hub has selected **1920×1080 @ 15 fps**, baseline, level 4.0, 1600 kbit/s, 4 s keyframes, and AAC-LC 32 kHz mono when Record Audio is on.
 
-Live view stays 640×480 at 8 fps. A recording is a **separate on-demand encode** (scale with `fast_bilinear`, x264 `ultrafast` / `zerolatency`, one encode thread). That 1080p@15 encode uses about **one full core** for the length of the clip; the live encode stays around 12% of a core. Audio is re-encoded as AAC-LC 32 kHz mono at 32 kbit/s, with a 4 s preroll aligned to the video window.
+Live view stays 640×480 at 8 fps. A recording is a **separate on-demand encode**: convert to YUV at the source size, scale with `fast_bilinear`, then x264 `ultrafast` / `zerolatency` on one thread (`ref=1`, `rc-lookahead=0`). A measured 15 s 1080p@15 clip still uses about **one core** (~110% of a core); the process is started with `nice 10` and `ionice` class 2 priority 7 so live view (around 8% of a core) and the detector are not starved. Audio is re-encoded as AAC-LC 32 kHz mono at 32 kbit/s, with a 4 s preroll aligned to the video window.
 
 The last session is written to `~/.local/share/reachy-guard/hksv-dump/` (`00-init.mp4`, fragment files, `combined.mp4`, and `session.json` with packet counts and volume). Turn that off with `camera.dump_recordings: false` or `REACHY_GUARD_DUMP_RECORDING=0`.
 
@@ -231,7 +231,7 @@ The last session is written to `~/.local/share/reachy-guard/hksv-dump/` (`00-ini
 
 ```bash
 python3 -m pip install -e '.[dev]'
-python3 -m pytest          # 114 tests at 0.1.24
+python3 -m pytest          # 115 tests at 0.1.25
 python3 -m reachy_homekit_camera --mock
 ```
 
@@ -257,7 +257,7 @@ There is no robot and no Home hub in the CI workspace. Tests cover the schedule 
 ## Limitations
 
 - This is not an Apple-certified accessory. A hub update can change what is accepted. HAP-python 5.1+ implements classic HKSV, not the experimental WebRTC path.
-- **1080p@15 recording** is heavy: expect about 100% of one CPU core for the duration of a clip. The live 640×480@8 stream is cheap. Do not drop 1080p from the offer or the hub may stop selecting a configuration.
+- **1080p@15 recording** is still heavy: expect about one CPU core for the duration of a clip. The encoder runs at lower niceness so live view and the detector keep priority. The live 640×480@8 stream is cheap. Do not drop 1080p from the offer or the hub may stop selecting a configuration.
 - **Face recognition** is a household matcher: Haar (if OpenCV is installed) plus a 16×16 cosine on a gray crop, up to five samples per person, no cloud model. Without OpenCV it uses a center crop, which is only useful for a tightly framed photo or the mock.
 - Person detection downloads YOLOX-nano once into the data directory (Apache-2.0, SHA-256 checked) and then stays offline.
 - Colors assume the camera is BGR. If the SDK ever delivers RGB, colors in Home will be swapped.

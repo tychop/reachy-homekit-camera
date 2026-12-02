@@ -13,7 +13,15 @@ import pytest
 
 from reachy_homekit_camera.audio import wrap_adts, AdtsParser
 from reachy_homekit_camera.encoder import ffmpeg_video_command
-from reachy_homekit_camera.recording import FrameRing, RecordingSession, ffmpeg_fmp4_command, preroll_audio_frames, selected_audio, selected_video
+from reachy_homekit_camera.recording import (
+    FrameRing,
+    RecordingSession,
+    ffmpeg_fmp4_command,
+    preroll_audio_frames,
+    selected_audio,
+    selected_video,
+    wrap_low_priority,
+)
 from reachy_homekit_camera.fmp4 import build_init_segment, describe_fragment, describe_segment
 from reachy_homekit_camera.homekit_access import AccessLog
 
@@ -281,9 +289,21 @@ def test_ffmpeg_fmp4_command_uses_homekit_fragment_flags():
     assert cmd[cmd.index("-profile:a") + 1] == "aac_low"
     assert cmd[cmd.index("-muxdelay") + 1] == "0"
     assert cmd[cmd.index("-threads") + 1] == "1"
+    assert cmd[cmd.index("-sws_flags") + 1] == "fast_bilinear"
+    assert "format=yuv420p,scale=1920:1080:flags=fast_bilinear,fps=15" in cmd
+    params = cmd[cmd.index("-x264-params") + 1]
+    assert "keyint=60" in params and "rc-lookahead=0" in params and "ref=1" in params
     video_only = ffmpeg_fmp4_command(640, 480, 8, 1920, 1080, 15, 1600, 60)
     assert "-an" in video_only
     assert "pipe:3" not in video_only
+
+
+def test_wrap_low_priority_prefixes_nice_when_available(monkeypatch):
+    monkeypatch.setattr("reachy_homekit_camera.recording.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"nice", "ionice"} else None)
+    wrapped = wrap_low_priority(["ffmpeg", "-y"])
+    assert wrapped[:6] == ["ionice", "-c", "2", "-n", "7", "nice"] or wrapped[:5] == ["ionice", "-c", "2", "-n", "7"]
+    assert wrapped[-2:] == ["ffmpeg", "-y"]
+    assert wrapped[wrapped.index("nice") + 1:wrapped.index("nice") + 3] == ["-n", "10"]
 
 
 def test_wrap_adts_round_trips_a_raw_aac_frame():

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import queue
+import shutil
+import subprocess
 import threading
 import time
-import subprocess
-import queue
-import os
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -204,6 +205,18 @@ class FrameRing:
 
 
 
+
+def wrap_low_priority(cmd: list[str]) -> list[str]:
+    """Run the recording encode below live view and the detector."""
+
+    prefix: list[str] = []
+    if shutil.which("ionice"):
+        prefix.extend(["ionice", "-c", "2", "-n", "7"])
+    if shutil.which("nice"):
+        prefix.extend(["nice", "-n", "10"])
+    return prefix + cmd
+
+
 def ffmpeg_fmp4_command(
     source_width: int,
     source_height: int,
@@ -252,7 +265,15 @@ def ffmpeg_fmp4_command(
             ]
         )
     if (source_width, source_height, source_fps) != (width, height, fps):
-        cmd.extend(["-vf", f"scale={width}:{height}:flags=fast_bilinear,fps={max(1, fps)}"])
+        # Convert to YUV at the source size, then upscale chroma-subsampled planes.
+        cmd.extend(
+            [
+                "-sws_flags",
+                "fast_bilinear",
+                "-vf",
+                f"format=yuv420p,scale={width}:{height}:flags=fast_bilinear,fps={max(1, fps)}",
+            ]
+        )
     if threads:
         cmd.extend(["-threads", str(int(threads)), "-filter_threads", "1"])
     cmd.extend(
@@ -270,7 +291,10 @@ def ffmpeg_fmp4_command(
             "-pix_fmt",
             "yuv420p",
             "-x264-params",
-            f"keyint={max(1, gop)}:min-keyint={max(1, gop)}:scenecut=0:level={level}",
+            (
+                f"keyint={max(1, gop)}:min-keyint={max(1, gop)}:scenecut=0:level={level}"
+                ":ref=1:rc-lookahead=0:sync-lookahead=0:bframes=0"
+            ),
             "-b:v",
             f"{bitrate_kbps}k",
             "-maxrate",
@@ -373,19 +397,21 @@ class RecordingSession:
             read_fd, write_fd = os.pipe()
             os.set_inheritable(read_fd, True)
             audio_fd = read_fd
-        cmd = ffmpeg_fmp4_command(
-            self.source_width,
-            self.source_height,
-            self.source_fps,
-            self.target.width,
-            self.target.height,
-            self.target.fps,
-            self.target.bitrate_kbps,
-            self.gop,
-            self.target.profile,
-            self.target.level,
-            audio_fd=audio_fd,
-            threads=1,
+        cmd = wrap_low_priority(
+            ffmpeg_fmp4_command(
+                self.source_width,
+                self.source_height,
+                self.source_fps,
+                self.target.width,
+                self.target.height,
+                self.target.fps,
+                self.target.bitrate_kbps,
+                self.gop,
+                self.target.profile,
+                self.target.level,
+                audio_fd=audio_fd,
+                threads=1,
+            )
         )
         try:
             self._proc = subprocess.Popen(
