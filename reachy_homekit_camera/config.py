@@ -58,7 +58,7 @@ class CameraConfig:
     bitrate_kbps: int = 700
     gop_frames: int = 16
     prebuffer_s: float = 4.0
-    fragment_s: float = 2.0
+    fragment_s: float = 4.0
     sensitivity: float = 0.55
     audio: bool = True
     audio_device: str = "reachymini_audio_src"
@@ -240,7 +240,7 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             bitrate_kbps=int(camera.get("bitrate_kbps") or 700),
             gop_frames=int(camera.get("gop_frames") or 16),
             prebuffer_s=float(camera.get("prebuffer_s") or 4),
-            fragment_s=float(camera.get("fragment_s") or 2),
+            fragment_s=max(4.0, float(camera.get("fragment_s") or 4)),
             sensitivity=float(camera.get("sensitivity") if camera.get("sensitivity") is not None else 0.55),
             audio=bool(camera.get("audio", True)),
             audio_device=str(camera.get("audio_device") or "reachymini_audio_src"),

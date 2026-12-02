@@ -124,6 +124,8 @@ class AccessLog:
         via: str = "characteristics",
         host: str | None = None,
         pairing: str | None = None,
+        ev: Any = None,
+        has_value: bool | None = None,
     ) -> dict:
         key = f"{service}.{characteristic}"
         counts = self.reads if action == "read" else self.writes
@@ -137,6 +139,8 @@ class AccessLog:
             "characteristic": characteristic,
             "host": host,
             "pairing": pairing,
+            "ev": ev,
+            "has_value": has_value if has_value is not None else value is not None,
             **{k: summary[k] for k in ("kind", "decoded_ok", "double_encoded", "bytes", "sha256", "prefix")},
         }
         self.events.append(event)
@@ -155,14 +159,17 @@ class AccessLog:
                 summary.get("sha256"),
             )
         else:
+            kind = "subscribe" if action == "write" and not event["has_value"] else action
             log.info(
-                "HomeKit %s %s.%s from %s (%s) via %s: %s %s bytes sha256=%s prefix=%s",
-                action,
+                "HomeKit %s %s.%s from %s (%s) via %s ev=%s has_value=%s: %s %s bytes sha256=%s prefix=%s",
+                kind,
                 service,
                 characteristic,
                 host or "unknown",
                 pairing or "unknown",
                 via,
+                ev,
+                event["has_value"],
                 summary.get("kind"),
                 summary.get("bytes"),
                 summary.get("sha256"),
@@ -273,7 +280,17 @@ def install(driver, camera) -> None:
             if key not in known:
                 continue
             service, name = known[key]
-            access.note("write", service, name, item.get("value"), via="characteristics", host=host, pairing=pairing)
+            access.note(
+                "write",
+                service,
+                name,
+                item.get("value"),
+                via="characteristics",
+                host=host,
+                pairing=pairing,
+                ev=item.get("ev"),
+                has_value="value" in item,
+            )
         return original_set(chars_query, client_addr, *args, **kwargs)
 
     def get_accessories(*args, **kwargs):

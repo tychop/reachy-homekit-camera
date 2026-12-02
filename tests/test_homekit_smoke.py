@@ -102,9 +102,27 @@ def test_recording_offers_what_homekit_secure_video_requires(tmp_path, monkeypat
         raw = camera.get_service("CameraRecordingManagement").get_characteristic("SupportedVideoRecordingConfiguration").value
         video = hksv.decode_supported_video(base64_to_bytes(raw))
         offered = {(a.width, a.height, a.frame_rate) for item in video for a in item.attributes}
-        # The hub only selects a recording configuration when these are offered.
-        assert {(1920, 1080, 15), (1920, 1080, 30), (1280, 720, 15), (1280, 720, 30)} <= offered
+        # The hub only selects a recording configuration when these are offered, all at 15 or 30 fps.
+        assert offered == {
+            (320, 240, 15),
+            (640, 480, 30),
+            (1280, 720, 15),
+            (1280, 720, 30),
+            (1920, 1080, 15),
+            (1920, 1080, 30),
+        }
+        assert all(fps in {15, 30} for _, _, fps in offered)
+        assert (640, 480, 8) not in offered
         assert len(video[0].profile) == 3 and len(video[0].level) == 3
+        general = hksv.SupportedRecordingConfiguration.decode(
+            base64_to_bytes(
+                camera.get_service("CameraRecordingManagement")
+                .get_characteristic("SupportedCameraRecordingConfiguration")
+                .value
+            )
+        )
+        assert general.prebuffer_length_ms >= 4000
+        assert general.media_containers[0].fragment_length_ms >= 4000
     finally:
         driver.loop.close()
 
@@ -141,8 +159,8 @@ def test_recording_audio_offer_matches_hap_nodejs_byte_for_byte(tmp_path, monkey
         # the only recording audio homebridge-camera-ffmpeg and Scrypted offer.
         assert audio.hex(" ") == "01 0e 01 01 00 02 09 01 01 01 02 01 00 03 01 03"
         general = base64_to_bytes(recording.get_characteristic("SupportedCameraRecordingConfiguration").value)
-        # prebuffer 4000 ms (int32), triggers motion (8 bytes), fragmented MP4 with a 2000 ms fragment.
-        assert general.hex(" ") == "01 04 a0 0f 00 00 02 08 01 00 00 00 00 00 00 00 03 0b 01 01 00 02 06 01 04 d0 07 00 00"
+        # prebuffer 4000 ms (int32), triggers motion (8 bytes), fragmented MP4 with a 4000 ms fragment.
+        assert general.hex(" ") == "01 04 a0 0f 00 00 02 08 01 00 00 00 00 00 00 00 03 0b 01 01 00 02 06 01 04 a0 0f 00 00"
     finally:
         driver.loop.close()
 

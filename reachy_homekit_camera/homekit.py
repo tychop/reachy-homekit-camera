@@ -63,8 +63,9 @@ def camera_options(runtime) -> dict:
 class ReachyCamera(Camera):
     def __init__(self, driver, display_name: str, options: dict, runtime) -> None:
         self.runtime = runtime
-        self._prebuffer_ms = int(runtime.config.camera.prebuffer_s * 1000)
-        self._fragment_ms = int(runtime.config.camera.fragment_s * 1000)
+        # HomeKit Secure Video cameras use a 4000 ms fragment (HAP-NodeJS, homebridge-camera-ffmpeg).
+        self._fragment_ms = max(4000, int(runtime.config.camera.fragment_s * 1000))
+        self._prebuffer_ms = max(4000, int(runtime.config.camera.prebuffer_s * 1000), self._fragment_ms)
         self._bitrate = int(runtime.config.camera.bitrate_kbps)
         self.last_motion_push: dict | None = None
         self.recording_sessions = 0
@@ -86,9 +87,18 @@ class ReachyCamera(Camera):
             # is no recording and no activity notification. The real stream stays as it is.
             item.profile = [VIDEO_CODEC_PARAM_PROFILE_ID_TYPES[name][0] for name in ("BASELINE", "MAIN", "HIGH")]
             item.level = [VIDEO_CODEC_PARAM_LEVEL_TYPES[name][0] for name in ("TYPE3_1", "TYPE3_2", "TYPE4_0")]
-            own = list(item.attributes)
-            required = [VideoAttributes(w, h, fps) for (w, h) in ((1920, 1080), (1280, 720)) for fps in (15, 30)]
-            item.attributes = required + [a for a in own if (a.width, a.height) not in {(1920, 1080), (1280, 720)}]
+            # Every advertised recording resolution must use 15 or 24/30 fps. Working HAP-NodeJS
+            # cameras (homebridge-camera-ffmpeg, Scrypted) offer 320x240@15 (Apple Watch), 640x480@30,
+            # and 1280x720 / 1920x1080 at 15 and 30. Our live stream is 640x480@8; offering that
+            # here is rejected by the hub, which then never writes SelectedCameraRecordingConfiguration.
+            item.attributes = [
+                VideoAttributes(320, 240, 15),
+                VideoAttributes(640, 480, 30),
+                VideoAttributes(1280, 720, 15),
+                VideoAttributes(1280, 720, 30),
+                VideoAttributes(1920, 1080, 15),
+                VideoAttributes(1920, 1080, 30),
+            ]
         if self.runtime.audio_enabled:
             # Exactly what the always-on AAC encoder produces: AAC-LC, mono, 32 kHz (see audio.AAC_SAMPLE_RATE).
             audio = [
