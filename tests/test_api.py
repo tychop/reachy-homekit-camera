@@ -108,6 +108,16 @@ def test_every_ui_route_is_not_a_422(client):
     wake = http.post("/api/wake")
     assert wake.status_code == 200
 
+    test_rec = http.post("/api/test-recording", json={"seconds": 0.2})
+    assert test_rec.status_code == 200, test_rec.text
+    body = test_rec.json()
+    assert body["ok"] is True and body["seconds"] == 0.2
+    status = http.get("/api/status").json()
+    assert status["test_recording"]["active"] is True
+    assert status["switch"] is True  # already turned on earlier in this test
+    # Detection is still whatever this test left it (on).
+    assert status["detection"] is True
+
     sim = http.post("/api/simulate", json={"kind": "motion"})
     assert sim.status_code == 200
 

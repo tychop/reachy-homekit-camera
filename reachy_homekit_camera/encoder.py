@@ -26,14 +26,95 @@ def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
+def ffmpeg_video_command(
+    source_width: int,
+    source_height: int,
+    source_fps: int,
+    width: int,
+    height: int,
+    fps: int,
+    bitrate_kbps: int,
+    gop: int,
+    profile: str = "baseline",
+    level: str = "3.1",
+) -> list[str]:
+    """libx264 command: raw BGR in, annex-B H.264 out. Scales when the output size differs."""
+
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "bgr24",
+        "-s",
+        f"{source_width}x{source_height}",
+        "-r",
+        str(max(1, source_fps)),
+        "-i",
+        "pipe:0",
+        "-an",
+    ]
+    if (source_width, source_height, source_fps) != (width, height, fps):
+        cmd.extend(["-vf", f"scale={width}:{height}:flags=fast_bilinear,fps={max(1, fps)}"])
+    cmd.extend(
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+            "-profile:v",
+            profile,
+            "-level",
+            level,
+            "-pix_fmt",
+            "yuv420p",
+            "-x264-params",
+            f"keyint={max(1, gop)}:min-keyint={max(1, gop)}:scenecut=0",
+            "-b:v",
+            f"{bitrate_kbps}k",
+            "-maxrate",
+            f"{bitrate_kbps}k",
+            "-bufsize",
+            f"{max(100, bitrate_kbps // 2)}k",
+            "-f",
+            "h264",
+            "pipe:1",
+        ]
+    )
+    return cmd
+
+
 class H264Encoder:
-    def __init__(self, pipeline: Pipeline, width: int, height: int, fps: int, bitrate_kbps: int, gop: int) -> None:
+    def __init__(
+        self,
+        pipeline: Pipeline,
+        width: int,
+        height: int,
+        fps: int,
+        bitrate_kbps: int,
+        gop: int,
+        source_width: int | None = None,
+        source_height: int | None = None,
+        source_fps: int | None = None,
+        profile: str = "baseline",
+        level: str = "3.1",
+    ) -> None:
         self.pipeline = pipeline
         self.width = width
         self.height = height
         self.fps = fps
+        self.source_width = int(source_width or width)
+        self.source_height = int(source_height or height)
+        self.source_fps = int(source_fps or fps)
         self.bitrate_kbps = bitrate_kbps
         self.gop = max(1, gop)
+        self.profile = profile
+        self.level = level
         self._proc: subprocess.Popen | None = None
         self._writer: threading.Thread | None = None
         self._reader: threading.Thread | None = None
@@ -48,46 +129,18 @@ class H264Encoder:
         if not ffmpeg_available():
             log.warning("ffmpeg is missing. Install it on the robot for live view and HKSV.")
             return False
-        cmd = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgr24",
-            "-s",
-            f"{self.width}x{self.height}",
-            "-r",
-            str(self.fps),
-            "-i",
-            "pipe:0",
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-tune",
-            "zerolatency",
-            "-profile:v",
-            "baseline",
-            "-level",
-            "3.1",
-            "-pix_fmt",
-            "yuv420p",
-            "-x264-params",
-            f"keyint={self.gop}:min-keyint={self.gop}:scenecut=0",
-            "-b:v",
-            f"{self.bitrate_kbps}k",
-            "-maxrate",
-            f"{self.bitrate_kbps}k",
-            "-bufsize",
-            f"{max(100, self.bitrate_kbps // 2)}k",
-            "-f",
-            "h264",
-            "pipe:1",
-        ]
+        cmd = ffmpeg_video_command(
+            self.source_width,
+            self.source_height,
+            self.source_fps,
+            self.width,
+            self.height,
+            self.fps,
+            self.bitrate_kbps,
+            self.gop,
+            self.profile,
+            self.level,
+        )
         try:
             self._proc = subprocess.Popen(
                 cmd,
@@ -105,7 +158,7 @@ class H264Encoder:
         return True
 
     def submit(self, frame: np.ndarray) -> None:
-        if not self.running or frame.shape[0] != self.height or frame.shape[1] != self.width:
+        if not self.running or frame.shape[0] != self.source_height or frame.shape[1] != self.source_width:
             return
         proc = self._proc
         if proc is None or proc.stdin is None:

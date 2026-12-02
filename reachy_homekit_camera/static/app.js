@@ -147,6 +147,15 @@ function render(status) {
     }
   } else home.textContent = "HomeKit is starting…";
   $("mock").hidden = !status.mock;
+  const test = status.test_recording || {};
+  const testLabel = $("test-recording-status");
+  if (testLabel) {
+    testLabel.textContent = test.active
+      ? `Test recording is on (${test.remaining_s}s left).`
+      : "";
+  }
+  const testButton = $("test-recording");
+  if (testButton) testButton.disabled = !!test.active;
 }
 
 $("guard").addEventListener("click", async () => {
@@ -193,6 +202,14 @@ $("enroll").addEventListener("submit", async (event) => {
 $("wake").addEventListener("click", async () => {
   try { await api("/api/wake", { method: "POST", body: "{}" }); }
   catch (error) { showError(error); }
+});
+
+$("test-recording").addEventListener("click", async () => {
+  try {
+    await api("/api/test-recording", { method: "POST", body: JSON.stringify({ seconds: 12 }) });
+    $("test-recording-status").textContent = "Test recording is on (12s).";
+    $("test-recording").disabled = true;
+  } catch (error) { showError(error); }
 });
 
 document.querySelectorAll("[data-sim]").forEach((button) => {

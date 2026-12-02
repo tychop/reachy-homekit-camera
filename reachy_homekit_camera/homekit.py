@@ -136,32 +136,59 @@ class ReachyCamera(Camera):
 
     async def handle_recording_stream(self, stream_id: int):
         self.recording_sessions += 1
-        log.info("The Home hub opened recording stream %s (session %d)", stream_id, self.recording_sessions)
-        pipeline = self.runtime.pipeline
+        from reachy_homekit_camera.fmp4 import describe_segment
+        from reachy_homekit_camera.recording import selected_video
+
+        target = selected_video(self.selected_recording_configuration, self._fragment_ms / 1000.0)
+        log.info(
+            "The Home hub opened recording stream %s (session %d), selected video %s",
+            stream_id,
+            self.recording_sessions,
+            f"{target.width}x{target.height}@{target.fps}" if target else "unknown",
+        )
+        session = self.runtime.open_recording_session(
+            self.selected_recording_configuration,
+            audio=self._recording_with_audio(),
+        )
+        if session is None:
+            log.warning("Could not start a recording encode for stream %s", stream_id)
+            return
+        subscription = None
         init = None
         preroll: list[bytes] = []
-        subscription = None
-        for _ in range(40):
-            init, preroll, subscription = pipeline.subscribe_recording(audio=self._recording_with_audio())
-            if init:
-                break
-            pipeline.unsubscribe_recording(subscription)
-            subscription = None
-            await asyncio.sleep(0.1)
-        if subscription is None or init is None:
-            return
         try:
+            for _ in range(50):
+                init, preroll, subscription = session.subscribe()
+                if init:
+                    break
+                session.unsubscribe(subscription)
+                subscription = None
+                await asyncio.sleep(0.1)
+            if subscription is None or init is None:
+                log.warning("Recording stream %s had no initialization segment in time", stream_id)
+                return
+            info = describe_segment(init)
+            log.info(
+                "Recording stream %s mediaInitialization %s bytes boxes=%s size=%sx%s, %d preroll fragment(s)",
+                stream_id,
+                info.get("bytes"),
+                info.get("boxes"),
+                info.get("width"),
+                info.get("height"),
+                len(preroll),
+            )
             yield RecordingPacket(data=init)
             for fragment in preroll:
                 yield RecordingPacket(data=fragment)
             while True:
                 item = await asyncio.to_thread(subscription.queue.get)
                 if item is None:
-                    yield RecordingPacket(data=b"", is_last=True)
                     return
                 yield RecordingPacket(data=item)
         finally:
-            pipeline.unsubscribe_recording(subscription)
+            if subscription is not None:
+                session.unsubscribe(subscription)
+            self.runtime.close_recording_session(session)
 
     def publish_motion(self, detected: bool) -> None:
         loop = getattr(self.driver, "loop", None)
@@ -201,7 +228,7 @@ class ReachyCamera(Camera):
                 subscribers = sorted({str(addr[0]) for addr in self.driver.topics.get(topic, ())})
         except Exception:  # noqa: BLE001 - diagnostics must never break the tick
             log.debug("Could not read the motion subscribers", exc_info=True)
-        return {
+        status = {
             "recording_active": bool(self.recording_active),
             "recording_configured": self.selected_recording_configuration is not None,
             "camera_active": bool(self.homekit_camera_active),
@@ -211,8 +238,18 @@ class ReachyCamera(Camera):
             "motion_value": bool(self._motion_detected_char.value) if self._motion_detected_char else False,
             "last_motion_push": self.last_motion_push,
             "recording_sessions": self.recording_sessions,
+            "selected_video": None,
             "access": self.access_log.as_dict(),
         }
+        try:
+            from reachy_homekit_camera.recording import selected_video
+
+            target = selected_video(self.selected_recording_configuration, self._fragment_ms / 1000.0)
+            if target is not None:
+                status["selected_video"] = target.as_dict()
+        except Exception:  # noqa: BLE001
+            pass
+        return status
 
     def recording_configuration_selected(self, configuration) -> None:
         try:

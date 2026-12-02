@@ -21,6 +21,7 @@ from reachy_homekit_camera.motion_detect import measure, prepare
 from reachy_homekit_camera.motionlog import MotionLog
 from reachy_homekit_camera.persons import PersonWatcher
 from reachy_homekit_camera.pipeline import Pipeline
+from reachy_homekit_camera.recording import FrameRing, RecordingSession, selected_video
 from reachy_homekit_camera.scan import scan_poses
 from reachy_homekit_camera.tracking import split_yaw
 from reachy_homekit_camera.robot import MockRobot, MoveGate
@@ -65,7 +66,11 @@ class Runtime:
         self.pipeline = Pipeline(
             camera.fps, camera.prebuffer_s, camera.fragment_s, camera.width, camera.height, audio=self.audio_enabled
         )
-        self.audio = AacCapture(camera.audio_device, self.pipeline.push_audio) if self.audio_enabled else None
+        self.frame_ring = FrameRing(max(4.0, camera.prebuffer_s), camera.fps)
+        self.audio = AacCapture(camera.audio_device, self._push_audio) if self.audio_enabled else None
+        self._recording_session: RecordingSession | None = None
+        self._test_motion_until = 0.0
+        self._test_recording_seconds = 0.0
         self.encoder = H264Encoder(
             self.pipeline, camera.width, camera.height, camera.fps, camera.bitrate_kbps, camera.gop_frames
         )
@@ -133,6 +138,65 @@ class Runtime:
         if char is not None and bool(char.value) != self.detection_on:
             char.set_value(self.detection_on)
 
+    def _push_audio(self, frame: bytes) -> None:
+        self.pipeline.push_audio(frame)
+        session = self._recording_session
+        if session is not None:
+            session.push_audio(frame)
+
+    def test_recording_active(self) -> bool:
+        return self._test_motion_until > time.monotonic()
+
+    def start_test_recording(self, seconds: float = 12.0) -> dict:
+        """Push HomeKit motion TRUE for a short time, without changing Guard or Detection."""
+
+        duration = min(60.0, max(0.2, float(seconds)))
+        self._test_recording_seconds = duration
+        self._test_motion_until = time.monotonic() + duration
+        if self.camera is not None:
+            self._motion_published = True
+            self.camera.publish_motion(True)
+        log.info("Test recording: HomeKit motion TRUE for %.1f s", duration)
+        return {"ok": True, "seconds": duration}
+
+    def test_recording_status(self) -> dict:
+        remaining = max(0.0, self._test_motion_until - time.monotonic()) if self._test_motion_until else 0.0
+        return {
+            "active": remaining > 0,
+            "seconds": self._test_recording_seconds,
+            "remaining_s": round(remaining, 2),
+        }
+
+    def open_recording_session(self, configuration, audio: bool) -> RecordingSession | None:
+        self.close_recording_session()
+        camera = self.config.camera
+        target = selected_video(configuration, max(4.0, camera.fragment_s))
+        if target is None:
+            log.warning("No selected recording configuration; cannot encode a recording")
+            return None
+        session = RecordingSession(
+            frame_ring=self.frame_ring,
+            source_width=camera.width,
+            source_height=camera.height,
+            source_fps=camera.fps,
+            target=target,
+            audio=bool(audio),
+            prebuffer_s=max(4.0, camera.prebuffer_s),
+        )
+        if not session.start():
+            return None
+        self._recording_session = session
+        return session
+
+    def close_recording_session(self, session: RecordingSession | None = None) -> None:
+        current = self._recording_session
+        if session is not None and current is not session:
+            session.close()
+            return
+        self._recording_session = None
+        if current is not None:
+            current.close()
+
     def wake_for_enroll(self) -> None:
         self._enroll_until = time.monotonic() + self.config.guard.enroll_wake_s
         self.mover.submit(self.robot.wake)
@@ -177,6 +241,8 @@ class Runtime:
         """
 
         limit = float(self.config.guard.idle_sleep_s)
+        if self.test_recording_active():
+            busy = True
         if limit <= 0:
             self._idle_since = None
             return True
@@ -212,6 +278,7 @@ class Runtime:
             self.audio.stop()
         if self.persons is not None:
             self.persons.stop()
+        self.close_recording_session()
         self.encoder.stop()
         self.pipeline.close()
         if self._thread is not None:
@@ -269,6 +336,7 @@ class Runtime:
                 "tracking": bool(view.get("tracking")),
                 "box": view.get("person_box"),
             },
+            "test_recording": self.test_recording_status(),
             "homekit": {
                 "pin": None if paired else pin,
                 "uri": None if paired else uri,
@@ -325,6 +393,7 @@ class Runtime:
             if raw is not None:
                 frame = scale_bgr(raw, self.config.camera.width, self.config.camera.height)
                 self.latest_frame = frame
+                self.frame_ring.push(frame)
                 self._person_frame = (frame, mono)
                 self.latest_jpeg = bgr_to_jpeg(frame)
                 gray = prepare(frame)
@@ -386,9 +455,11 @@ class Runtime:
             self.encoder.stop()
         if decision.head is not None:
             self._look(decision.head)
-        if self.camera is not None and decision.motion_latched != self._motion_published:
-            self._motion_published = decision.motion_latched
-            self.camera.publish_motion(decision.motion_latched)
+        if self.camera is not None:
+            want_motion = True if self.test_recording_active() else bool(decision.motion_latched)
+            if want_motion != self._motion_published:
+                self._motion_published = want_motion
+                self.camera.publish_motion(want_motion)
         if decision.motion_rising and (decision.visual or decision.person):
             box = decision.person_box if decision.person else bbox
             thumb = self._save_event_jpeg(frame, box) if frame is not None else None

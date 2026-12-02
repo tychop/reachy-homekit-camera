@@ -114,6 +114,7 @@ class AccessLog:
         self.reads: dict[str, int] = {}
         self.writes: dict[str, int] = {}
         self.events: list[dict] = []
+        self.hds: list[dict] = []
 
     def note(
         self,
@@ -177,11 +178,23 @@ class AccessLog:
             )
         return event
 
+    def note_hds(self, event: str, **fields: Any) -> dict:
+        """One HomeKit Data Stream recording-protocol event (open, data, close, ack)."""
+
+        record = {"at": time.time(), "event": event, **{k: v for k, v in fields.items() if v is not None}}
+        self.hds.append(record)
+        if len(self.hds) > MAX_EVENTS:
+            self.hds = self.hds[-MAX_EVENTS:]
+        detail = " ".join(f"{k}={record[k]}" for k in record if k not in {"at", "event"})
+        log.info("HDS %s %s", event, detail)
+        return record
+
     def as_dict(self) -> dict:
         return {
             "reads": dict(self.reads),
             "writes": dict(self.writes),
             "last": list(self.events[-10:]),
+            "hds": list(self.hds[-20:]),
         }
 
 
@@ -325,3 +338,154 @@ def install(driver, camera) -> None:
     driver.get_characteristics = get_characteristics
     driver.set_characteristics = set_characteristics
     driver.get_accessories = get_accessories
+    install_hds_log(camera.access_log)
+
+
+def _hds_host(connection: Any) -> str | None:
+    transport = getattr(connection, "_transport", None)
+    if transport is None:
+        return None
+    try:
+        peer = transport.get_extra_info("peername")
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(peer, (tuple, list)) and peer:
+        return str(peer[0])
+    return None
+
+
+def _reason_name(value: Any) -> Any:
+    if value is None:
+        return None
+    try:
+        from pyhap.hds_recording import RecordingReason
+
+        return RecordingReason(int(value)).name
+    except Exception:  # noqa: BLE001
+        return value
+
+
+def _box_names(data: bytes) -> dict:
+    from reachy_homekit_camera.fmp4 import describe_segment
+
+    return describe_segment(data)
+
+
+_hds_wrapped = False
+
+
+def install_hds_log(access_log: AccessLog) -> None:
+    """Wrap HAP-python's dataSend handlers so the journal and /api/status see the HDS flow."""
+
+    global _hds_wrapped
+    from pyhap.hds_recording import RecordingStreamManager
+
+    RecordingStreamManager._reachy_access_log = access_log  # type: ignore[attr-defined]
+    if _hds_wrapped:
+        return
+    _hds_wrapped = True
+
+    def log_for(manager) -> AccessLog | None:
+        return getattr(manager, "_reachy_access_log", None) or getattr(
+            RecordingStreamManager, "_reachy_access_log", None
+        )
+
+    orig_open = RecordingStreamManager._handle_open
+    orig_close = RecordingStreamManager._handle_close
+    orig_ack = RecordingStreamManager._handle_ack
+    orig_send = RecordingStreamManager._send_fragment
+    orig_stop = RecordingStreamManager._stop
+
+    def handle_open(self, message):
+        body = message.message if isinstance(message.message, dict) else {}
+        sink = log_for(self)
+        if sink is not None:
+            sink.note_hds(
+                "open",
+                host=_hds_host(self._connection),
+                stream_id=body.get("streamId"),
+                type=body.get("type"),
+                target=body.get("target"),
+                request_id=getattr(message, "id", None),
+            )
+        status, payload = orig_open(self, message)
+        if sink is not None:
+            reason = payload.get("status") if isinstance(payload, dict) else None
+            sink.note_hds(
+                "open_response",
+                host=_hds_host(self._connection),
+                stream_id=body.get("streamId") or self._stream_id,
+                status=status,
+                reason=_reason_name(reason) if status not in (0, None) else None,
+                accepted=status == 0,
+            )
+        return status, payload
+
+    def handle_close(self, message):
+        body = message.message if isinstance(message.message, dict) else {}
+        sink = log_for(self)
+        if sink is not None and self._is_current_stream(message):
+            sink.note_hds(
+                "close",
+                host=_hds_host(self._connection),
+                stream_id=body.get("streamId"),
+                reason=_reason_name(body.get("reason")),
+                reason_code=body.get("reason"),
+                status=body.get("status"),
+                by="hub",
+            )
+        return orig_close(self, message)
+
+    def handle_ack(self, message):
+        body = message.message if isinstance(message.message, dict) else {}
+        sink = log_for(self)
+        if sink is not None and self._is_current_stream(message):
+            sink.note_hds(
+                "ack",
+                host=_hds_host(self._connection),
+                stream_id=body.get("streamId"),
+                by="hub",
+            )
+        return orig_ack(self, message)
+
+    async def send_fragment(self, fragment, sequence_number, initialization, is_last):
+        sink = log_for(self)
+        if sink is not None:
+            info = _box_names(fragment)
+            sink.note_hds(
+                "data",
+                host=_hds_host(self._connection),
+                stream_id=self._stream_id,
+                data_type="mediaInitialization" if initialization else "mediaFragment",
+                data_sequence=sequence_number,
+                data_total_size=len(fragment),
+                is_last=bool(is_last),
+                boxes=info.get("boxes"),
+                width=info.get("width"),
+                height=info.get("height"),
+                end_of_stream=bool(is_last),
+            )
+        return await orig_send(self, fragment, sequence_number, initialization, is_last)
+
+    def stop(self):
+        was_streaming = self.streaming
+        stream_id = self._stream_id
+        result = orig_stop(self)
+        sink = log_for(self)
+        # A connection drop stops the stream without a dataSend.close from the hub.
+        if sink is not None and was_streaming and self._closed:
+            last = sink.hds[-1] if sink.hds else {}
+            if last.get("event") not in {"close", "ack", "connection_close"} or last.get("stream_id") != stream_id:
+                sink.note_hds(
+                    "connection_close",
+                    host=_hds_host(self._connection),
+                    stream_id=stream_id,
+                    by="connection",
+                )
+        return result
+
+    RecordingStreamManager._handle_open = handle_open
+    RecordingStreamManager._handle_close = handle_close
+    RecordingStreamManager._handle_ack = handle_ack
+    RecordingStreamManager._send_fragment = send_fragment
+    RecordingStreamManager._stop = stop

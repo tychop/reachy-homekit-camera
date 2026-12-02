@@ -89,6 +89,14 @@ def handle(runtime_holder: dict, method: str, path: str, body: bytes, query: dic
     if path == "/api/wake" and method == "POST":
         runtime.wake_for_enroll()
         return 200, {"ok": True}, "application/json"
+    if path == "/api/test-recording" and method == "POST":
+        payload = _json(body)
+        seconds = payload.get("seconds", 12)
+        try:
+            seconds = float(seconds)
+        except (TypeError, ValueError) as exc:
+            raise ApiError("seconds must be a number.") from exc
+        return 200, runtime.start_test_recording(seconds), "application/json"
     if path == "/api/simulate" and method == "POST":
         if not runtime.mock:
             raise ApiError("Simulation exists only in mock mode.")

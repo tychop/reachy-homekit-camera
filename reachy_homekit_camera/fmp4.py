@@ -254,3 +254,30 @@ def iter_boxes(data: bytes):
             break
         yield tag, data[offset + 8 : offset + size]
         offset += size
+
+
+def walk_boxes(data: bytes, path: tuple[bytes, ...] = ()):
+    """Yield (path, payload) for every box, including nested ones."""
+
+    for tag, payload in iter_boxes(data):
+        here = path + (tag,)
+        yield here, payload
+        yield from walk_boxes(payload, here)
+
+
+def describe_segment(data: bytes) -> dict:
+    """Top-level box names, byte length, and the video track size if present."""
+
+    if not data:
+        return {"boxes": "", "bytes": 0, "width": None, "height": None}
+    tags = [tag.decode("ascii", "replace") for tag, _ in iter_boxes(data)]
+    width = height = None
+    for path, payload in walk_boxes(data):
+        if path and path[-1] == b"tkhd" and len(payload) >= 8:
+            # Version-0 tkhd: width and height are 16.16 fixed at the end.
+            w = int.from_bytes(payload[-8:-4], "big") >> 16
+            h = int.from_bytes(payload[-4:], "big") >> 16
+            if w > 0 and h > 0:
+                width, height = w, h
+                break
+    return {"boxes": ",".join(tags), "bytes": len(data), "width": width, "height": height}
