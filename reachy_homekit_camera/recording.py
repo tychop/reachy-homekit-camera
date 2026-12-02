@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -10,12 +11,14 @@ import queue
 import os
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 
-from reachy_homekit_camera.audio import wrap_adts
+from reachy_homekit_camera.audio import AAC_FRAME_SAMPLES, AAC_SAMPLE_RATE, wrap_adts
 from reachy_homekit_camera.encoder import ffmpeg_available
+from reachy_homekit_camera.fmp4 import describe_audio_track, describe_fragment, describe_segment
 
 log = logging.getLogger("reachy_guard.recording")
 
@@ -60,6 +63,28 @@ class SelectedVideo:
         }
 
 
+@dataclass(frozen=True)
+class SelectedAudio:
+    """The audio the hub wrote in SelectedCameraRecordingConfiguration."""
+
+    codec: str
+    channels: int
+    sample_rate: int
+    bitrate_mode: str
+    max_bitrate_kbps: int
+    codec_id: int
+    sample_rate_id: int
+
+    def as_dict(self) -> dict:
+        return {
+            "codec": self.codec,
+            "channels": self.channels,
+            "sample_rate": self.sample_rate,
+            "bitrate_mode": self.bitrate_mode,
+            "max_bitrate_kbps": self.max_bitrate_kbps,
+        }
+
+
 def selected_video(configuration: Any, default_fragment_s: float = 4.0) -> SelectedVideo | None:
     """Read the negotiated video from a HAP selected-recording object."""
 
@@ -100,6 +125,44 @@ def selected_video(configuration: Any, default_fragment_s: float = 4.0) -> Selec
     except Exception:  # noqa: BLE001
         log.warning("Could not read the selected recording configuration", exc_info=True)
         return None
+
+
+_AUDIO_RATES = {0: 8_000, 1: 16_000, 2: 24_000, 3: 32_000, 4: 44_100, 5: 48_000}
+_AUDIO_CODECS = {0: "AAC_LC", 1: "AAC_ELD"}
+_AUDIO_BITRATE_MODES = {0: "variable", 1: "constant"}
+
+
+def selected_audio(configuration: Any) -> SelectedAudio | None:
+    """Read the negotiated audio from a HAP selected-recording object."""
+
+    if configuration is None:
+        return None
+    try:
+        audio = configuration.audio
+        codec_id = _scalar(getattr(audio, "codec_type", 0), 0)
+        rate_id = _scalar(getattr(audio, "sample_rate", 3), 3)
+        mode_id = _scalar(getattr(audio, "bitrate_mode", 0), 0)
+        return SelectedAudio(
+            codec=_AUDIO_CODECS.get(codec_id, "AAC_LC"),
+            channels=max(1, _scalar(getattr(audio, "channels", 1), 1)),
+            sample_rate=_AUDIO_RATES.get(rate_id, 32_000),
+            bitrate_mode=_AUDIO_BITRATE_MODES.get(mode_id, "variable"),
+            max_bitrate_kbps=max(0, _scalar(getattr(audio, "max_audio_bitrate_kbps", 0), 0)),
+            codec_id=codec_id,
+            sample_rate_id=rate_id,
+        )
+    except Exception:  # noqa: BLE001
+        log.warning("Could not read the selected recording audio configuration", exc_info=True)
+        return None
+
+
+def preroll_audio_frames(frames: list[bytes], seconds: float) -> list[bytes]:
+    """Keep only the last `seconds` of raw AAC frames so A/V preroll windows match."""
+
+    if not frames or seconds <= 0:
+        return []
+    count = max(1, int(round(float(seconds) * AAC_SAMPLE_RATE / AAC_FRAME_SAMPLES)))
+    return list(frames)[-count:]
 
 
 class FrameRing:
@@ -183,7 +246,7 @@ def ffmpeg_fmp4_command(
                 "-f",
                 "aac",
                 "-thread_queue_size",
-                "64",
+                "512",
                 "-i",
                 f"pipe:{audio_fd}",
             ]
@@ -217,11 +280,32 @@ def ffmpeg_fmp4_command(
         ]
     )
     if audio_fd is not None:
-        cmd.extend(["-c:a", "copy", "-bsf:a", "aac_adtstoasc", "-map", "0:v:0", "-map", "1:a:0"])
+        cmd.extend(
+            [
+                "-c:a",
+                "aac",
+                "-profile:a",
+                "aac_low",
+                "-ar",
+                "32000",
+                "-ac",
+                "1",
+                "-b:a",
+                "32k",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+            ]
+        )
     else:
         cmd.extend(["-an", "-map", "0:v:0"])
     cmd.extend(
         [
+            "-muxdelay",
+            "0",
+            "-muxpreload",
+            "0",
             "-f",
             "mp4",
             "-movflags",
@@ -255,6 +339,7 @@ class RecordingSession:
         audio: bool = False,
         prebuffer_s: float = 4.0,
         audio_preroll: list[bytes] | None = None,
+        dump_dir: Path | str | None = None,
     ) -> None:
         self.frame_ring = frame_ring
         self.source_width = source_width
@@ -264,6 +349,7 @@ class RecordingSession:
         self.audio_requested = bool(audio)
         self.prebuffer_s = prebuffer_s
         self._audio_preroll = list(audio_preroll or [])
+        self.dump_dir = Path(dump_dir) if dump_dir else None
         self.gop = max(1, int(round(target.fps * target.iframe_interval_ms / 1000.0)))
         self._lock = threading.Lock()
         self._closed = False
@@ -272,6 +358,10 @@ class RecordingSession:
         self._packets: queue.Queue[Fmp4Packet | None] = queue.Queue(maxsize=8)
         self._feeder: threading.Thread | None = None
         self._reader: threading.Thread | None = None
+        self._audio_written = 0
+        self._dumped: list[bytes] = []
+        self._dump_meta: list[dict] = []
+        self.last_dump: dict | None = None
 
     def start(self) -> bool:
         if not ffmpeg_available():
@@ -312,6 +402,7 @@ class RecordingSession:
             if write_fd is not None:
                 os.close(write_fd)
             return False
+        initial_preroll = len(self._audio_preroll)
         if audio_fd is not None:
             os.close(audio_fd)
             self._audio_fd = write_fd
@@ -327,8 +418,11 @@ class RecordingSession:
                         writing = False
                 kept.append(frame)
             self._audio_preroll = kept
+        if self.audio_requested:
+            self._audio_written += max(0, initial_preroll - len(self._audio_preroll))
+        self._prepare_dump()
         log.info(
-            "Recording fMP4 started: %dx%d@%d %s@L%s %d kbit/s, source %dx%d@%d, keyframe every %s ms, audio=%s",
+            "Recording fMP4 started: %dx%d@%d %s@L%s %d kbit/s, source %dx%d@%d, keyframe every %s ms, audio=%s preroll_aac=%d written=%d dump=%s",
             self.target.width,
             self.target.height,
             self.target.fps,
@@ -340,6 +434,9 @@ class RecordingSession:
             self.source_fps,
             self.target.iframe_interval_ms,
             self.audio_requested,
+            initial_preroll if self.audio_requested else 0,
+            self._audio_written,
+            str(self.dump_dir) if self.dump_dir else "off",
         )
         self._stderr = threading.Thread(target=self._read_stderr, name="hksv-ffmpeg-err", daemon=True)
         self._stderr.start()
@@ -392,6 +489,7 @@ class RecordingSession:
             return
         try:
             os.write(fd, wrap_adts(frame))
+            self._audio_written += 1
         except OSError:
             self._audio_fd = None
 
@@ -447,6 +545,8 @@ class RecordingSession:
             self._offer(None)
 
     def _offer(self, packet: Fmp4Packet | None) -> None:
+        if packet is not None and packet.data:
+            self._dump_packet(packet.data)
         try:
             self._packets.put_nowait(packet)
         except queue.Full:
@@ -484,7 +584,170 @@ class RecordingSession:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        self._finalize_dump()
         self._offer(None)
+
+    def _prepare_dump(self) -> None:
+        path = self.dump_dir
+        if path is None:
+            return
+        try:
+            if path.exists():
+                for child in path.iterdir():
+                    if child.is_file():
+                        child.unlink()
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            log.warning("Could not prepare the recording dump directory %s", path, exc_info=True)
+            self.dump_dir = None
+
+    def _dump_packet(self, data: bytes) -> None:
+        self._dumped.append(data)
+        index = len(self._dumped) - 1
+        if index == 0:
+            meta = describe_segment(data)
+            meta.update(describe_audio_track(data))
+            meta["kind"] = "init"
+            log.info(
+                "Recording dump init %s bytes mp4a=%s rate=%s channels=%s aac_object=%s",
+                meta.get("bytes"),
+                meta.get("mp4a"),
+                meta.get("sample_rate"),
+                meta.get("channels"),
+                meta.get("aac_object_type"),
+            )
+        else:
+            meta = describe_fragment(data)
+            meta["kind"] = "fragment"
+            log.info(
+                "Recording dump fragment %d %s bytes trafs=%s audio_traf=%s samples=%s",
+                index,
+                meta.get("bytes"),
+                meta.get("traf_count"),
+                meta.get("has_audio_traf"),
+                [t.get("samples") for t in meta.get("trafs") or []],
+            )
+        self._dump_meta.append(meta)
+        path = self.dump_dir
+        if path is None:
+            return
+        name = "00-init.mp4" if index == 0 else f"{index:02d}-fragment.m4s"
+        try:
+            (path / name).write_bytes(data)
+        except OSError:
+            log.warning("Could not write recording dump %s", name, exc_info=True)
+
+    def _finalize_dump(self) -> None:
+        if not self._dumped:
+            return
+        combined = b"".join(self._dumped)
+        report: dict[str, Any] = {
+            "packets": len(self._dumped),
+            "audio_requested": self.audio_requested,
+            "audio_frames_written": self._audio_written,
+            "init": self._dump_meta[0] if self._dump_meta else None,
+            "fragments": [m for m in self._dump_meta if m.get("kind") == "fragment"],
+            "fragments_with_audio_traf": sum(1 for m in self._dump_meta if m.get("has_audio_traf")),
+        }
+        path = self.dump_dir
+        if path is not None:
+            try:
+                (path / "combined.mp4").write_bytes(combined)
+            except OSError:
+                log.warning("Could not write combined recording dump", exc_info=True)
+                path = None
+        if path is not None and combined:
+            report.update(_probe_recording_dump(path / "combined.mp4"))
+            try:
+                (path / "session.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+            except OSError:
+                log.warning("Could not write recording dump session.json", exc_info=True)
+        self.last_dump = report
+        log.info(
+            "Recording dump finished: packets=%s audio_frames=%s audio_packets=%s mean_volume=%s fragments_with_audio=%s",
+            report.get("packets"),
+            report.get("audio_frames_written"),
+            report.get("audio_packets"),
+            report.get("mean_volume_db"),
+            report.get("fragments_with_audio_traf"),
+        )
+
+
+def _probe_recording_dump(path: Path) -> dict:
+    """ffprobe + volumedetect on a dumped fMP4, for logs and session.json."""
+
+    result: dict[str, Any] = {"audio_packets": 0, "video_packets": 0, "mean_volume_db": None, "max_volume_db": None, "silent": None}
+    try:
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-hide_banner",
+                "-show_streams",
+                "-show_packets",
+                "-of",
+                "json",
+                str(path),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            check=False,
+        )
+        info = json.loads(probe.stdout or b"{}")
+    except Exception:  # noqa: BLE001
+        log.debug("ffprobe on the recording dump failed", exc_info=True)
+        return result
+    packets = info.get("packets") or []
+    result["audio_packets"] = sum(1 for item in packets if item.get("codec_type") == "audio")
+    result["video_packets"] = sum(1 for item in packets if item.get("codec_type") == "video")
+    streams = []
+    for item in info.get("streams") or []:
+        streams.append(
+            {
+                "index": item.get("index"),
+                "codec_type": item.get("codec_type"),
+                "codec_name": item.get("codec_name"),
+                "profile": item.get("profile"),
+                "sample_rate": item.get("sample_rate"),
+                "channels": item.get("channels"),
+                "duration": item.get("duration"),
+                "time_base": item.get("time_base"),
+            }
+        )
+    result["streams"] = streams
+    audio_times = [
+        float(item.get("dts_time") or item.get("pts_time") or 0)
+        for item in packets
+        if item.get("codec_type") == "audio"
+    ]
+    video_times = [
+        float(item.get("dts_time") or item.get("pts_time") or 0)
+        for item in packets
+        if item.get("codec_type") == "video"
+    ]
+    if audio_times:
+        result["audio_pts"] = {"start": min(audio_times), "end": max(audio_times)}
+    if video_times:
+        result["video_pts"] = {"start": min(video_times), "end": max(video_times)}
+    try:
+        volume = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=8,
+            check=False,
+        )
+        text = (volume.stderr or b"").decode("utf-8", "replace")
+        for line in text.splitlines():
+            if "mean_volume:" in line:
+                result["mean_volume_db"] = float(line.rsplit(":", 1)[1].strip().split()[0])
+            elif "max_volume:" in line:
+                result["max_volume_db"] = float(line.rsplit(":", 1)[1].strip().split()[0])
+    except Exception:  # noqa: BLE001
+        log.debug("volumedetect on the recording dump failed", exc_info=True)
+    mean = result.get("mean_volume_db")
+    result["silent"] = mean is None or mean <= -80.0 or result["audio_packets"] == 0
+    return result
 
 
 def _read_box(stream) -> bytes | None:

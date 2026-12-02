@@ -62,6 +62,8 @@ class CameraConfig:
     sensitivity: float = 0.55
     audio: bool = True
     audio_device: str = "reachymini_audio_src"
+    # Last HKSV session is written under data_dir/hksv-dump for inspection.
+    dump_recordings: bool = True
 
 
 @dataclass
@@ -244,6 +246,7 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             sensitivity=float(camera.get("sensitivity") if camera.get("sensitivity") is not None else 0.55),
             audio=bool(camera.get("audio", True)),
             audio_device=str(camera.get("audio_device") or "reachymini_audio_src"),
+            dump_recordings=bool(camera.get("dump_recordings", True)),
         ),
         guard=GuardConfig(
             timezone=timezone,
@@ -453,6 +456,7 @@ def to_dict(config: AppConfig) -> dict:
             "sensitivity": config.camera.sensitivity,
             "audio": config.camera.audio,
             "audio_device": config.camera.audio_device,
+            "dump_recordings": config.camera.dump_recordings,
         },
         "scan": {
             "enabled": config.scan.enabled,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -22,7 +23,7 @@ from reachy_homekit_camera.motion_detect import measure, prepare
 from reachy_homekit_camera.motionlog import MotionLog
 from reachy_homekit_camera.persons import PersonWatcher
 from reachy_homekit_camera.pipeline import Pipeline
-from reachy_homekit_camera.recording import FrameRing, RecordingSession, selected_video
+from reachy_homekit_camera.recording import FrameRing, RecordingSession, preroll_audio_frames, selected_video
 from reachy_homekit_camera.scan import scan_poses
 from reachy_homekit_camera.tracking import split_yaw
 from reachy_homekit_camera.robot import MockRobot, MoveGate
@@ -177,6 +178,10 @@ class Runtime:
         if target is None:
             log.warning("No selected recording configuration; cannot encode a recording")
             return None
+        prebuffer_s = max(4.0, camera.prebuffer_s)
+        dump_dir = None
+        if camera.dump_recordings and os.environ.get("REACHY_GUARD_DUMP_RECORDING", "1") not in {"0", "false", "False"}:
+            dump_dir = self.config.data_dir() / "hksv-dump"
         session = RecordingSession(
             frame_ring=self.frame_ring,
             source_width=camera.width,
@@ -184,12 +189,15 @@ class Runtime:
             source_fps=camera.fps,
             target=target,
             audio=bool(audio),
-            prebuffer_s=max(4.0, camera.prebuffer_s),
-            audio_preroll=list(self.audio_ring),
+            prebuffer_s=prebuffer_s,
+            audio_preroll=preroll_audio_frames(list(self.audio_ring), prebuffer_s) if audio else [],
+            dump_dir=dump_dir,
         )
-        if not session.start():
-            return None
+        # Register first so live AAC frames are written while ffmpeg starts.
         self._recording_session = session
+        if not session.start():
+            self._recording_session = None
+            return None
         return session
 
     def close_recording_session(self, session: RecordingSession | None = None) -> None:

@@ -281,3 +281,87 @@ def describe_segment(data: bytes) -> dict:
                 width, height = w, h
                 break
     return {"boxes": ",".join(tags), "bytes": len(data), "width": width, "height": height}
+
+
+def describe_fragment(data: bytes) -> dict:
+    """Top-level boxes and per-traf sample counts for one moof+mdat packet."""
+
+    tags = [tag.decode("ascii", "replace") for tag, _ in iter_boxes(data)]
+    trafs: list[dict] = []
+    for path, payload in walk_boxes(data):
+        if not path or len(payload) < 8:
+            continue
+        name = path[-1]
+        if name == b"tfhd":
+            trafs.append(
+                {
+                    "track_id": int.from_bytes(payload[4:8], "big"),
+                    "tfhd_flags": int.from_bytes(payload[1:4], "big"),
+                }
+            )
+        elif name == b"tfdt" and trafs:
+            if payload[0] == 1 and len(payload) >= 12:
+                trafs[-1]["tfdt"] = int.from_bytes(payload[4:12], "big")
+            else:
+                trafs[-1]["tfdt"] = int.from_bytes(payload[4:8], "big")
+        elif name == b"trun" and trafs:
+            trafs[-1]["samples"] = int.from_bytes(payload[4:8], "big")
+    # ffmpeg (and our muxer) uses track 1 for video and track 2 for audio.
+    has_audio = any(int(t.get("track_id") or 0) == AUDIO_TRACK_ID for t in trafs)
+    if not has_audio and len(trafs) >= 2:
+        has_audio = True
+    return {
+        "boxes": ",".join(tags),
+        "bytes": len(data),
+        "traf_count": len(trafs),
+        "has_audio_traf": has_audio,
+        "trafs": trafs,
+    }
+
+
+def describe_audio_track(data: bytes) -> dict:
+    """Sample rate, channels and AAC object type from an init segment, if present."""
+
+    info = {"mp4a": b"mp4a" in data, "esds": b"esds" in data, "sample_rate": None, "channels": None, "aac_object_type": None}
+    for path, payload in walk_boxes(data):
+        if path and path[-1] == b"mp4a" and len(payload) >= 28:
+            # ISO 14496-12 AudioSampleEntry: 6+2 reserved/data-ref, 8 reserved, then channels and rate.
+            info["channels"] = int.from_bytes(payload[16:18], "big")
+            info["sample_rate"] = int.from_bytes(payload[24:28], "big") >> 16
+        if path and path[-1] == b"esds" and len(payload) >= 8:
+            cfg = _audio_specific_config(payload)
+            if cfg:
+                info.update(cfg)
+    return info
+
+
+def _audio_specific_config(esds: bytes) -> dict | None:
+    """Pull AAC AudioSpecificConfig from an esds box payload (includes version/flags)."""
+
+    marker = esds.find(b"\x05")
+    # The DecoderSpecificInfo tag is 0x05; search after the DecoderConfig tag 0x04 when possible.
+    start = 0
+    found = None
+    while True:
+        marker = esds.find(b"\x05", start)
+        if marker < 0 or marker + 2 >= len(esds):
+            break
+        length = esds[marker + 1]
+        # length may be a short length (1 byte, high bit clear)
+        if length & 0x80:
+            start = marker + 1
+            continue
+        cfg = esds[marker + 2 : marker + 2 + length]
+        if len(cfg) >= 2:
+            found = cfg
+            break
+        start = marker + 1
+    if not found:
+        return None
+    bits = int.from_bytes(found[:2], "big")
+    object_type = (bits >> 11) & 0x1F
+    rate_index = (bits >> 7) & 0x0F
+    channels = (bits >> 3) & 0x0F
+    rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
+    rate = rates[rate_index] if rate_index < len(rates) else None
+    return {"aac_object_type": object_type, "sample_rate": rate or None, "channels": channels or None}

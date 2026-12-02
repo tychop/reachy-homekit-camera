@@ -137,18 +137,27 @@ class ReachyCamera(Camera):
     async def handle_recording_stream(self, stream_id: int):
         self.recording_sessions += 1
         from reachy_homekit_camera.fmp4 import describe_segment
-        from reachy_homekit_camera.recording import selected_video
+        from reachy_homekit_camera.recording import selected_audio, selected_video
 
         target = selected_video(self.selected_recording_configuration, self._fragment_ms / 1000.0)
+        audio_sel = selected_audio(self.selected_recording_configuration)
+        with_audio = self._recording_with_audio()
         log.info(
-            "The Home hub opened recording stream %s (session %d), selected video %s",
+            "The Home hub opened recording stream %s (session %d), selected video %s, audio %s (RecordingAudioActive=%s, mux_audio=%s)",
             stream_id,
             self.recording_sessions,
             f"{target.width}x{target.height}@{target.fps}" if target else "unknown",
+            (
+                f"{audio_sel.codec} {audio_sel.channels}ch {audio_sel.sample_rate} Hz max {audio_sel.max_bitrate_kbps} kbit/s"
+                if audio_sel
+                else "none"
+            ),
+            self.recording_audio_active,
+            with_audio,
         )
         session = self.runtime.open_recording_session(
             self.selected_recording_configuration,
-            audio=self._recording_with_audio(),
+            audio=with_audio,
         )
         if session is None:
             log.warning("Could not start a recording encode for stream %s", stream_id)
@@ -227,14 +236,50 @@ class ReachyCamera(Camera):
             "last_motion_push": self.last_motion_push,
             "recording_sessions": self.recording_sessions,
             "selected_video": None,
+            "selected_audio": None,
+            "recording_audio_active": bool(self.recording_audio_active),
+            "last_recording_dump": None,
             "access": self.access_log.as_dict(),
         }
         try:
-            from reachy_homekit_camera.recording import selected_video
+            from reachy_homekit_camera.recording import selected_audio, selected_video
 
             target = selected_video(self.selected_recording_configuration, self._fragment_ms / 1000.0)
             if target is not None:
                 status["selected_video"] = target.as_dict()
+            audio_sel = selected_audio(self.selected_recording_configuration)
+            if audio_sel is not None:
+                status["selected_audio"] = audio_sel.as_dict()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            session = getattr(self.runtime, "_recording_session", None)
+            dump = getattr(session, "last_dump", None) if session is not None else None
+            if dump is None:
+                # Last closed session's sidecar, if the debug dump is enabled.
+                sidecar = self.runtime.config.data_dir() / "hksv-dump" / "session.json"
+                if sidecar.is_file():
+                    import json
+
+                    dump = json.loads(sidecar.read_text(encoding="utf-8"))
+            if dump:
+                status["last_recording_dump"] = {
+                    k: dump.get(k)
+                    for k in (
+                        "packets",
+                        "audio_requested",
+                        "audio_frames_written",
+                        "audio_packets",
+                        "video_packets",
+                        "mean_volume_db",
+                        "max_volume_db",
+                        "silent",
+                        "fragments_with_audio_traf",
+                        "audio_pts",
+                        "video_pts",
+                    )
+                    if k in dump
+                }
         except Exception:  # noqa: BLE001
             pass
         return status
