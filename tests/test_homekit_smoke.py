@@ -14,7 +14,7 @@ import threading
 
 def test_camera_exposes_hksv_motion_and_the_guard_switch(tmp_path, monkeypatch):
     monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
-    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    runtime = Runtime(from_dict({"homekit": {"bridge": True}}), MockRobot(), threading.Event(), "127.0.0.1")
     driver, camera, switch = make_driver(runtime)
     try:
         assert camera.get_service("CameraRTPStreamManagement") is not None
@@ -143,5 +143,40 @@ def test_recording_audio_offer_matches_hap_nodejs_byte_for_byte(tmp_path, monkey
         general = base64_to_bytes(recording.get_characteristic("SupportedCameraRecordingConfiguration").value)
         # prebuffer 4000 ms (int32), triggers motion (8 bytes), fragmented MP4 with a 2000 ms fragment.
         assert general.hex(" ") == "01 04 a0 0f 00 00 02 08 01 00 00 00 00 00 00 00 03 0b 01 01 00 02 06 01 04 d0 07 00 00"
+    finally:
+        driver.loop.close()
+
+
+def test_default_is_a_standalone_camera_with_its_own_identity(tmp_path, monkeypatch):
+    from pyhap.const import CATEGORY_CAMERA
+
+    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    # An existing bridge pairing must stay untouched (rollback keeps working).
+    (tmp_path / "pairing.json").write_text('{"pin": "031-45-154", "setup_id": "ABCD"}')
+    runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
+    driver, camera, switch = make_driver(runtime)
+    try:
+        assert switch is None and driver.accessory is camera
+        assert camera.aid == 1 and camera.category == CATEGORY_CAMERA == 17
+        types = [service.display_name for service in camera.services]
+        for needed in (
+            "CameraRTPStreamManagement",
+            "CameraRecordingManagement",
+            "CameraOperatingMode",
+            "MotionSensor",
+            "DataStreamTransportManagement",
+            "Microphone",
+        ):
+            assert needed in types
+        switches = [service for service in camera.services if service.display_name == "Switch"]
+        assert [service.get_characteristic("Name").value for service in switches] == ["Guard", "Detection"]
+        switches[0].get_characteristic("On").client_update_value(True)
+        assert runtime.switch_on is True
+        switches[1].get_characteristic("On").client_update_value(False)
+        assert runtime.detection_on is False
+        assert (tmp_path / "homekit-camera.state").is_file() and (tmp_path / "pairing-camera.json").is_file()
+        assert (tmp_path / "pairing.json").read_text() == '{"pin": "031-45-154", "setup_id": "ABCD"}'
+        assert not (tmp_path / "homekit.state").exists()
+        assert setup_uri(driver.accessory).startswith("X-HM://")
     finally:
         driver.loop.close()

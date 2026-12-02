@@ -45,7 +45,7 @@ class HomeKitConfig:
     switch_name: str = "Guard"
     detection_name: str = "Detection"
     port: int = 51827
-    bridge: bool = True
+    bridge: bool = False
     pin: str | None = None
     advertise_ip: str | None = None
 
@@ -229,7 +229,7 @@ def from_dict(raw: dict, path: Path | None = None) -> AppConfig:
             switch_name=_display_name(homekit.get("switch_name"), "Guard", previous_switch_name()),
             detection_name=_display_name(homekit.get("detection_name"), "Detection", previous_detection_name()),
             port=int(homekit.get("port") or 51827),
-            bridge=bool(homekit.get("bridge", True)),
+            bridge=bool(homekit.get("bridge", False)),
             pin=str(pin) if pin else None,
             advertise_ip=homekit.get("advertise_ip") or None,
         ),

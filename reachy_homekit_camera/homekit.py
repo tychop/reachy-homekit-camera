@@ -311,8 +311,21 @@ _BLOCKED_PINS = {
 }
 
 
+def _store_names(runtime) -> tuple[str, str]:
+    """HAP store and setup-code files.
+
+    The standalone camera (the default since 0.1.16) is a new HomeKit accessory with its own identity,
+    so it gets its own files. The files of the old bridge stay untouched; going back to
+    `homekit.bridge: true` (or an older version) finds the old pairing again.
+    """
+
+    if runtime.config.homekit.bridge:
+        return "homekit.state", "pairing.json"
+    return "homekit-camera.state", "pairing-camera.json"
+
+
 def _pairing_file(runtime) -> Path:
-    return runtime.config.data_dir() / "pairing.json"
+    return runtime.config.data_dir() / _store_names(runtime)[1]
 
 
 def _load_or_create_pairing(runtime) -> tuple[str, str]:
@@ -368,7 +381,7 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
         address=runtime.advertise_ip,
         listen_address="0.0.0.0",
         port=runtime.config.homekit.port,
-        persist_file=str(runtime.config.data_dir() / "homekit.state"),
+        persist_file=str(runtime.config.data_dir() / _store_names(runtime)[0]),
         pincode=pin.encode(),
     )
     driver.state.setup_id = setup_id
@@ -396,14 +409,21 @@ def make_driver(runtime) -> tuple[AccessoryDriver, ReachyCamera, GuardSwitch | N
         runtime._detection_char = detection.on_char
         _stamp(root, "Reachy Guard")
     else:
+        # A standalone camera accessory (aid 1, category camera), like a real HomeKit camera. Home hubs
+        # do not set up Secure Video recording for a camera behind a bridge. Guard and Detection are
+        # switch services on the camera itself.
         root = camera
-        service = camera.add_preload_service("Switch")
+        service = camera.add_preload_service("Switch", chars=["Name", "ConfiguredName"])
+        service.configure_char("Name", value=runtime.config.homekit.switch_name)
+        service.configure_char("ConfiguredName", value=runtime.config.homekit.switch_name)
         service.configure_char(
             "On",
             value=runtime.switch_on,
             setter_callback=lambda value, *a, **k: runtime.set_switch(bool(value)),
         )
-        detection_service = camera.add_preload_service("Switch")
+        detection_service = camera.add_preload_service("Switch", chars=["Name", "ConfiguredName"])
+        detection_service.configure_char("Name", value=runtime.config.homekit.detection_name)
+        detection_service.configure_char("ConfiguredName", value=runtime.config.homekit.detection_name)
         runtime._detection_char = detection_service.configure_char(
             "On",
             value=runtime.detection_on,

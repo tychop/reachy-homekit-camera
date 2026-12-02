@@ -16,8 +16,10 @@ homekit:
   switch_name: Guard
   detection_name: Detection
   port: 51827
-  # true: a bridge with a separate switch accessory. false: the switch is on the camera.
-  bridge: true
+  # false (default): one standalone camera accessory with the Guard and Detection switches on it.
+  # Home hubs only set up Secure Video recording for a standalone camera.
+  # true: the old bridge with separate switch accessories (its own pairing; no recordings).
+  bridge: false
   pin: null
   advertise_ip: null
 

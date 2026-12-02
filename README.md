@@ -100,7 +100,14 @@ Moves, detection, sounds, and IK errors are in `~/.local/share/reachy-guard/moti
 
 On first start, `~/.local/share/reachy-guard` is created by moving the previous data directory when the new one does not exist yet. That move keeps `homekit.state`, `pairing.json`, `motion.jsonl`, `events/`, and `switch.json`. Switch keys from earlier versions are renamed to `guard` and `detection` without changing their values. Config moves the same way from `~/.config/reachy-guard`.
 
-Pairing: open the page, read the code or scan the QR, and add an accessory in Home. The bridge is Reachy Guard, the camera is Reachy Mini, and the switches are Guard and Detection. Accessory order is unchanged, so an existing pairing keeps the same accessories.
+Pairing: open the page, read the code or scan the QR, and add an accessory in Home. Since 0.1.16 Reachy Guard is one standalone camera accessory (category camera) with the Guard and Detection switches on it, like a real HomeKit camera: Home hubs never set up Secure Video recording for a camera behind a bridge (with the bridge the hub switched recording on but never chose a recording configuration). The standalone camera has its own HomeKit identity and setup code (`homekit-camera.state`, `pairing-camera.json`). Moving from the bridge:
+
+1. In Home, remove the bridge (Home Hubs & Bridges → Reachy Guard → Remove Bridge) while the old version still runs.
+2. Update the app. The page then shows a new setup code and QR.
+3. Add the accessory in Home with that code, then set Recording Options to Stream & Allow Recording.
+4. Recreate automations that used the old Guard switch.
+
+`homekit.bridge: true` brings back the old bridge with its old pairing files, which are kept.
 
 Automations, with no time condition (the schedule does the hours):
 
@@ -186,7 +193,7 @@ There is no Reachy and no Apple home hub in this workspace. What is tested: the 
 Not tested in this workspace:
 
 - Pairing, live view, and a real HKSV clip in iCloud
-- Whether a bridge (several accessories behind one code) is accepted by your iOS version for Secure Video. Set `homekit.bridge: false` if the camera pairs but does not offer recording; the switch is then on the camera
+- Secure Video with the standalone camera on real hubs is expected to work but was not yet confirmed here (with the bridge it never did).
 - Heat, Wi-Fi contention between the daemon WebRTC and the HomeKit RTP, and motor wear from patrol
 - Whether `look_at_image` is calibrated on your daemon version (otherwise the yaw fallback path)
 - Colors (BGR/RGB), and whether the Home app plays the microphone audio (Opus over SRTP) and a hub accepts the AAC track in HKSV clips. The audio paths were tested on the robot against a local receiver and with ffprobe, not against a hub
