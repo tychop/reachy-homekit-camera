@@ -17,14 +17,16 @@ from reachy_homekit_camera.recording import FrameRing, RecordingSession, selecte
 
 
 def test_ffmpeg_command_scales_to_the_selected_size():
-    cmd = ffmpeg_video_command(640, 480, 8, 1920, 1080, 15, 700, 60, profile="high", level="4.0")
+    cmd = ffmpeg_video_command(640, 480, 8, 1920, 1080, 15, 700, 60, profile="high", level="4.0", threads=1)
     assert "scale=1920:1080:flags=fast_bilinear,fps=15" in cmd
-    assert "keyint=60:min-keyint=60:scenecut=0" in cmd
+    assert "keyint=60:min-keyint=60:scenecut=0:level=4.0" in cmd
     assert cmd[cmd.index("-profile:v") + 1] == "high"
     assert cmd[cmd.index("-level") + 1] == "4.0"
+    assert cmd[cmd.index("-threads") + 1] == "1"
     # The live command must not appear: no scale when input already matches.
     same = ffmpeg_video_command(640, 480, 8, 640, 480, 8, 700, 16)
     assert all(not str(part).startswith("scale=") for part in same)
+    assert "-threads" not in same
 
 
 def test_selected_video_reads_the_hub_choice_and_raises_level_for_1080p():
@@ -163,3 +165,59 @@ def test_recording_session_init_segment_matches_the_selected_size():
         assert info["width"] == 1280 and info["height"] == 720
     finally:
         session.close()
+
+
+def test_recording_progress_waits_for_audio_and_a_full_preroll():
+    from reachy_homekit_camera.nal import AnnexBParser
+    from reachy_homekit_camera.pipeline import Pipeline
+
+    def annex(*nals: bytes) -> bytes:
+        return b"".join(b"\x00\x00\x00\x01" + nal for nal in nals)
+
+    pipeline = Pipeline(15, 8.0, 4.0, 1920, 1080, audio=True)
+    parser = AnnexBParser(15)
+    for index in range(30):
+        nals = [b"\x67\x42\x00\x28", b"\x68\xce", b"\x65\x88"] if index == 0 else [b"\x41\x9a"]
+        for unit in parser.feed(annex(*nals)):
+            pipeline.push(unit)
+    progress = pipeline.recording_progress(audio=True)
+    assert progress["ready"] is False
+    assert progress["init"] is False and progress["has_mp4a"] is False
+    assert progress["preroll_s"] < 4.0
+
+    pipeline.push_audio(b"aac-frame")
+    progress = pipeline.recording_progress(audio=True)
+    assert progress["preroll_s"] < 4.0
+    assert progress["ready"] is False
+
+    for index in range(30, 70):
+        nals = [b"\x65\x88"] if index % 60 == 0 else [b"\x41\x9a"]
+        for unit in parser.feed(annex(*nals)):
+            pipeline.push(unit)
+    for unit in parser.flush():
+        pipeline.push(unit)
+    for _ in range(16):
+        pipeline.push_audio(b"aac-frame")
+    progress = pipeline.recording_progress(audio=True)
+    assert progress["preroll_s"] >= 4.0 - 1e-3
+    assert progress["has_mp4a"] is True
+    assert progress["ready"] is True
+
+    init, preroll, subscription = pipeline.subscribe_recording(audio=True, complete_fragments=True)
+    assert init and b"mp4a" in init
+    assert len(preroll) >= 1
+    pipeline.unsubscribe_recording(subscription)
+
+
+def test_complete_fragments_are_capped_at_fragment_length():
+    from reachy_homekit_camera.pipeline import _complete_fragments
+    from reachy_homekit_camera.prebuffer import AccessUnit
+
+    def unit(key, duration=1 / 15):
+        return AccessUnit(annexb=b"\x00", nals=(b"\x65" if key else b"\x41",), is_keyframe=key, t=0, duration_s=duration)
+
+    units = [unit(i == 0) for i in range(70)]
+    chunks, leftover = _complete_fragments(units, 4.0)
+    assert len(chunks) == 1
+    assert abs(sum(item.duration_s for item in chunks[0]) - 4.0) < 0.08
+    assert len(leftover) == 10

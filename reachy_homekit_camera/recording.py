@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -156,9 +157,11 @@ class RecordingSession:
         self.audio_requested = bool(audio)
         self.prebuffer_s = prebuffer_s
         gop = max(1, int(round(target.fps * target.iframe_interval_ms / 1000.0)))
+        # Keep 8 s of encoded video so a 4 s keyframe-aligned preroll remains
+        # after the ring slides past the first GOP.
         self.pipeline = Pipeline(
             target.fps,
-            prebuffer_s,
+            max(8.0, prebuffer_s, target.fragment_s * 2),
             target.fragment_s,
             target.width,
             target.height,
@@ -176,9 +179,11 @@ class RecordingSession:
             source_fps=source_fps,
             profile=target.profile,
             level=target.level,
+            threads=1,
         )
         self._lock = threading.Lock()
         self._closed = False
+        self._feeder: threading.Thread | None = None
 
     def start(self) -> bool:
         if not ffmpeg_available():
@@ -187,7 +192,7 @@ class RecordingSession:
         if not self.encoder.start():
             return False
         log.info(
-            "Recording encode started: %dx%d@%d %s@L%s %d kbit/s, source %dx%d@%d, keyframe every %s ms",
+            "Recording encode started: %dx%d@%d %s@L%s %d kbit/s, source %dx%d@%d, keyframe every %s ms, 1 thread",
             self.target.width,
             self.target.height,
             self.target.fps,
@@ -199,18 +204,40 @@ class RecordingSession:
             self.source_fps,
             self.target.iframe_interval_ms,
         )
-        # The prebuffer first, then live frames, so the hub gets context immediately.
-        for frame in self.frame_ring.snapshot():
+        # Feed the prebuffer at about 2x real time so the first fragment is ready
+        # before the hub's timeout, without dumping every frame in one burst.
+        preroll = self.frame_ring.snapshot()
+        self._feeder = threading.Thread(target=self._feed, args=(preroll,), name="hksv-feed", daemon=True)
+        self._feeder.start()
+        return True
+
+    def _feed(self, preroll: list) -> None:
+        interval = 1.0 / max(1, self.source_fps * 2)
+        for frame in preroll:
+            if self._closed:
+                return
+            self.encoder.submit(frame)
+            time.sleep(interval)
+        if self._closed:
+            return
+        # Frames that arrived while the prebuffer was being sent, then live frames.
+        seen = len(preroll)
+        extra = self.frame_ring.snapshot()
+        for frame in extra[seen:]:
+            if self._closed:
+                return
             self.encoder.submit(frame)
         self.frame_ring.listen(self.encoder.submit)
-        return True
+
+    def ready(self) -> dict:
+        return self.pipeline.recording_progress(audio=self.audio_requested)
 
     def push_audio(self, frame: bytes) -> None:
         if self.audio_requested and not self._closed:
             self.pipeline.push_audio(frame)
 
     def subscribe(self):
-        return self.pipeline.subscribe_recording(audio=self.audio_requested)
+        return self.pipeline.subscribe_recording(audio=self.audio_requested, complete_fragments=True)
 
     def unsubscribe(self, subscription) -> None:
         self.pipeline.unsubscribe_recording(subscription)

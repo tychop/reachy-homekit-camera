@@ -157,24 +157,44 @@ class ReachyCamera(Camera):
         init = None
         preroll: list[bytes] = []
         try:
-            for _ in range(50):
-                init, preroll, subscription = session.subscribe()
-                if init:
+            # HAP-NodeJS: first packet is mediaInitialization, then mediaFragment
+            # packets starting with the prebuffer. Wait until the init segment
+            # matches the selected audio (mp4a when Record audio is on) and a
+            # keyframe-aligned ~4 s preroll is available.
+            progress = session.ready()
+            for _ in range(60):
+                progress = session.ready()
+                if progress.get("ready"):
                     break
-                session.unsubscribe(subscription)
-                subscription = None
                 await asyncio.sleep(0.1)
-            if subscription is None or init is None:
-                log.warning("Recording stream %s had no initialization segment in time", stream_id)
+            if not progress.get("ready"):
+                log.warning(
+                    "Recording stream %s was not ready in time: init=%s audio=%s mp4a=%s preroll=%.2fs",
+                    stream_id,
+                    progress.get("init"),
+                    progress.get("audio"),
+                    progress.get("has_mp4a"),
+                    progress.get("preroll_s") or 0.0,
+                )
+                return
+            init, preroll, subscription = session.subscribe()
+            if subscription is None or init is None or not preroll:
+                log.warning(
+                    "Recording stream %s subscribe missed the preroll (init=%s fragments=%d)",
+                    stream_id,
+                    init is not None,
+                    len(preroll),
+                )
                 return
             info = describe_segment(init)
             log.info(
-                "Recording stream %s mediaInitialization %s bytes boxes=%s size=%sx%s, %d preroll fragment(s)",
+                "Recording stream %s mediaInitialization %s bytes boxes=%s size=%sx%s mp4a=%s, %d preroll fragment(s)",
                 stream_id,
                 info.get("bytes"),
                 info.get("boxes"),
                 info.get("width"),
                 info.get("height"),
+                b"mp4a" in init,
                 len(preroll),
             )
             yield RecordingPacket(data=init)

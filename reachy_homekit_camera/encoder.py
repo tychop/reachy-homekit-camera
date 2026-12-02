@@ -37,6 +37,7 @@ def ffmpeg_video_command(
     gop: int,
     profile: str = "baseline",
     level: str = "3.1",
+    threads: int | None = None,
 ) -> list[str]:
     """libx264 command: raw BGR in, annex-B H.264 out. Scales when the output size differs."""
 
@@ -59,6 +60,7 @@ def ffmpeg_video_command(
     ]
     if (source_width, source_height, source_fps) != (width, height, fps):
         cmd.extend(["-vf", f"scale={width}:{height}:flags=fast_bilinear,fps={max(1, fps)}"])
+    x264 = f"keyint={max(1, gop)}:min-keyint={max(1, gop)}:scenecut=0:level={level}"
     cmd.extend(
         [
             "-c:v",
@@ -74,7 +76,7 @@ def ffmpeg_video_command(
             "-pix_fmt",
             "yuv420p",
             "-x264-params",
-            f"keyint={max(1, gop)}:min-keyint={max(1, gop)}:scenecut=0",
+            x264,
             "-b:v",
             f"{bitrate_kbps}k",
             "-maxrate",
@@ -86,6 +88,10 @@ def ffmpeg_video_command(
             "pipe:1",
         ]
     )
+    if threads is not None and int(threads) > 0:
+        # Keep the recording encode to one core unless the caller asks for more.
+        idx = cmd.index("-c:v")
+        cmd[idx:idx] = ["-threads", str(int(threads)), "-filter_threads", "1"]
     return cmd
 
 
@@ -103,6 +109,7 @@ class H264Encoder:
         source_fps: int | None = None,
         profile: str = "baseline",
         level: str = "3.1",
+        threads: int | None = None,
     ) -> None:
         self.pipeline = pipeline
         self.width = width
@@ -115,6 +122,7 @@ class H264Encoder:
         self.gop = max(1, gop)
         self.profile = profile
         self.level = level
+        self.threads = threads
         self._proc: subprocess.Popen | None = None
         self._writer: threading.Thread | None = None
         self._reader: threading.Thread | None = None
@@ -140,6 +148,7 @@ class H264Encoder:
             self.gop,
             self.profile,
             self.level,
+            self.threads,
         )
         try:
             self._proc = subprocess.Popen(
@@ -165,6 +174,7 @@ class H264Encoder:
             return
         try:
             proc.stdin.write(frame.tobytes())
+            proc.stdin.flush()
         except (BrokenPipeError, OSError):
             self.running = False
 
@@ -190,8 +200,10 @@ class H264Encoder:
         parser = AnnexBParser(self.fps)
         if proc is None or proc.stdout is None:
             return
+        # read1 returns as soon as any data is available. read(4096) would wait
+        # for a full 4 KiB buffer (or EOF), which delays the first keyframe.
         while not self._stop.is_set():
-            chunk = proc.stdout.read(4096)
+            chunk = proc.stdout.read1(4096)
             if not chunk:
                 break
             for unit in parser.feed(chunk):

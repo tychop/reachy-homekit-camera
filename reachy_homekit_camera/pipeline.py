@@ -113,12 +113,39 @@ class Pipeline:
     def audio_ready(self) -> bool:
         return self.audio_enabled and self.init_segment_av is not None and len(self._audio_ring) > 0
 
-    def subscribe_recording(self, audio: bool = False):
+    def recording_progress(self, audio: bool = False) -> dict:
+        """Peek at whether a recording stream can start, without subscribing."""
+
+        with self._lock:
+            return self._recording_progress_locked(audio)
+
+    def _recording_progress_locked(self, audio: bool) -> dict:
+        with_audio = (not audio) or self.audio_ready
+        if audio:
+            init = self.init_segment_av if self.audio_ready else None
+        else:
+            init = self.init_segment
+        units = self.prebuffer.snapshot()
+        duration = sum(unit.duration_s for unit in units)
+        ready = init is not None and with_audio and duration >= self.fragment_s - 1e-3
+        return {
+            "init": init is not None,
+            "audio": with_audio,
+            "has_mp4a": bool(init and b"mp4a" in init),
+            "preroll_s": duration,
+            "preroll_frames": len(units),
+            "ready": ready,
+        }
+
+    def subscribe_recording(self, audio: bool = False, *, complete_fragments: bool = False):
         """Returns (init segment, preroll fragments, subscription).
 
         With `audio` the init segment has an AAC track and every fragment carries
         the matching audio samples. It falls back to video only while no audio
-        has arrived yet. The subscription's `.queue` delivers the later fragments.
+        has arrived yet, unless `complete_fragments` is set: then it waits for
+        audio (returns no init) and only muxes keyframe-aligned fragments that
+        are not longer than `fragment_s`. The subscription's `.queue` delivers
+        the later fragments.
         """
 
         with self._lock:
@@ -126,13 +153,29 @@ class Pipeline:
             subscription = _Recording(with_audio)
             # Start the audio clock where the video clock is, then run both on their own counts.
             self._audio_base = self._base * SAMPLE_RATE // TIMESCALE
-            init = self.init_segment_av if with_audio else self.init_segment
-            units = self.prebuffer.snapshot()
-            preroll = self._mux(units, self._preroll_audio(units) if with_audio else None)
-            # The pending units are inside the preroll now; do not send them twice.
-            self._pending = []
-            self._pending_s = 0.0
-            self._audio_pending = []
+            if complete_fragments and audio and not with_audio:
+                init = None
+                preroll = []
+            else:
+                init = self.init_segment_av if with_audio else self.init_segment
+                units = self.prebuffer.snapshot()
+                if complete_fragments:
+                    chunks, leftover = _complete_fragments(units, self.fragment_s)
+                    preroll = []
+                    for chunk in chunks:
+                        preroll.extend(self._mux(chunk, self._preroll_audio(chunk) if with_audio else None))
+                    self._pending = leftover
+                    self._pending_s = sum(unit.duration_s for unit in leftover)
+                    # Audio for leftover stays pending; audio used in preroll is the matching tail.
+                    if leftover:
+                        self._audio_pending = []
+                    else:
+                        self._audio_pending = []
+                else:
+                    preroll = self._mux(units, self._preroll_audio(units) if with_audio else None)
+                    self._pending = []
+                    self._pending_s = 0.0
+                    self._audio_pending = []
             self._record.append(subscription)
         return init, preroll, subscription
 
@@ -204,3 +247,32 @@ def _offer(q: queue.Queue, item) -> None:
             q.put_nowait(item)
         except queue.Full:
             pass
+
+
+def _complete_fragments(units: list, fragment_s: float) -> tuple[list, list]:
+    """Split keyframe-aligned units into fragments no longer than fragment_s.
+
+    Leftover frames (shorter than one fragment) are returned for the pending list.
+    """
+
+    chunks: list[list] = []
+    current: list = []
+    current_s = 0.0
+    limit = max(0.1, float(fragment_s))
+    for unit in units:
+        if current and unit.is_keyframe and current_s >= limit - 1e-3:
+            chunks.append(current)
+            current = []
+            current_s = 0.0
+        # Do not start a fragment that would already exceed the limit with this one frame.
+        if current and current_s + unit.duration_s > limit + 1e-3 and current_s >= limit * 0.95:
+            chunks.append(current)
+            current = []
+            current_s = 0.0
+        current.append(unit)
+        current_s += unit.duration_s
+        if current_s >= limit - 1e-3:
+            chunks.append(current)
+            current = []
+            current_s = 0.0
+    return chunks, current
