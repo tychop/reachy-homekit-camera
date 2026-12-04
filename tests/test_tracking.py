@@ -4,12 +4,12 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
-from reachy_homekit_camera.aiming import SoundHabituation
-from reachy_homekit_camera.config import ConfigError, from_dict, to_dict
-from reachy_homekit_camera.controller import GuardController, GuardSettings
-from reachy_homekit_camera.guard import Schedule, Window
-from reachy_homekit_camera.patrol import Patrol
-from reachy_homekit_camera.persons import (
+from reachy_sentry.aiming import SoundHabituation
+from reachy_sentry.config import ConfigError, from_dict, to_dict
+from reachy_sentry.controller import SentryController, SentrySettings
+from reachy_sentry.sentry import Schedule, Window
+from reachy_sentry.patrol import Patrol
+from reachy_sentry.persons import (
     INPUT_SIZE,
     PersonBox,
     Sighting,
@@ -19,8 +19,8 @@ from reachy_homekit_camera.persons import (
     preprocess,
     resize_model,
 )
-from reachy_homekit_camera.scan import ScanConfig, move_duration, scan_poses, scan_stops
-from reachy_homekit_camera.tracking import PersonTracker, TrackConfig, split_yaw
+from reachy_sentry.scan import ScanConfig, move_duration, scan_poses, scan_stops
+from reachy_sentry.tracking import PersonTracker, TrackConfig, split_yaw
 
 NOW = datetime(2026, 6, 3, 12, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
 CLOSED = Schedule("Europe/Amsterdam", ())
@@ -30,9 +30,9 @@ def sighting(cx: float, cy: float, captured: float) -> Sighting:
     return Sighting(PersonBox(100, 50, 80, 200, 0.9), cx, cy, captured, 1)
 
 
-def guard(switch: bool = True, **kwargs) -> GuardController:
+def guard(switch: bool = True, **kwargs) -> SentryController:
     scan = ScanConfig()
-    settings = GuardSettings(
+    settings = SentrySettings(
         schedule=CLOSED,
         poses=scan_poses(scan),
         patrol_interval_s=0.0,
@@ -40,7 +40,7 @@ def guard(switch: bool = True, **kwargs) -> GuardController:
         track=TrackConfig(),
         **kwargs,
     )
-    controller = GuardController(settings)
+    controller = SentryController(settings)
     controller.prime(robot_awake=True)
     controller.set_switch(switch)
     return controller
@@ -185,6 +185,42 @@ def test_motion_stays_on_for_a_visit_and_is_not_a_burst_of_short_pulses():
     assert not decision.motion_latched
 
 
+def test_an_open_window_tracks_a_person_with_the_switch_off():
+    from reachy_sentry.patterns import builtin_patterns
+
+    window = Window(frozenset({NOW.weekday()}), 0, 24 * 60, pattern="pet")
+    schedule = Schedule("Europe/Amsterdam", (window,))
+    settings = SentrySettings(schedule=schedule, track=TrackConfig())
+    controller = SentryController(settings)
+    controller.prime(robot_awake=True)
+    controller.set_switch(False)
+    controller.detection_enabled = True
+    controller.use_pattern(builtin_patterns()["pet"])
+    decision = controller.tick(
+        NOW, 10.0, person=sighting(0.6, 0.0, 9.9), person_analysed_mono=9.9, head_yaw=0.0
+    )
+    assert decision.sentry and not controller.switch_on
+    assert decision.tracking
+    assert decision.head is not None and decision.head.kind == "track"
+
+
+def test_switch_off_and_no_window_does_not_follow_a_person():
+    from reachy_sentry.patterns import builtin_patterns
+
+    settings = SentrySettings(schedule=CLOSED, track=TrackConfig())
+    controller = SentryController(settings)
+    controller.prime(robot_awake=True)
+    controller.set_switch(False)
+    controller.detection_enabled = True
+    controller.use_pattern(builtin_patterns()["pet"])
+    decision = controller.tick(
+        NOW, 10.0, person=sighting(0.6, 0.0, 9.9), person_analysed_mono=9.9, head_yaw=0.0
+    )
+    assert not decision.sentry
+    assert not decision.tracking
+    assert decision.head is None or decision.head.kind != "track"
+
+
 def test_person_does_not_notify_when_guard_is_off_and_the_schedule_is_closed():
     controller = guard(switch=False)
     decision = controller.tick(NOW, 10.0, person=sighting(0.6, 0.0, 9.9), person_analysed_mono=9.9, head_yaw=0.0)
@@ -292,11 +328,11 @@ def test_track_correction_moves_without_wiggle_and_acquisition_wiggles(tmp_path,
     import threading
     import time
 
-    from reachy_homekit_camera.controller import HeadCommand
-    from reachy_homekit_camera.robot import MockRobot
-    from reachy_homekit_camera.runtime import Runtime
+    from reachy_sentry.controller import HeadCommand
+    from reachy_sentry.robot import MockRobot
+    from reachy_sentry.runtime import Runtime
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     robot = MockRobot()
     robot.yaw_deg = 10
     runtime = Runtime(from_dict({}), robot, threading.Event(), "127.0.0.1")

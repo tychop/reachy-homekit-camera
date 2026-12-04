@@ -2,8 +2,8 @@ from pathlib import Path
 
 import yaml
 
-from reachy_homekit_camera.config import from_dict, load_config
-from reachy_homekit_camera.host import DOCUMENTED_FALLBACKS
+from reachy_sentry.config import from_dict, load_config
+from reachy_sentry.host import DOCUMENTED_FALLBACKS
 
 
 def test_example_uses_mdns_and_documents_the_fallbacks():
@@ -13,10 +13,13 @@ def test_example_uses_mdns_and_documents_the_fallbacks():
     assert config.robot.fallbacks == DOCUMENTED_FALLBACKS
     assert config.robot.fallbacks == ("reachy-mini.home",)
     assert config.robot.prefer_localhost is True
-    assert config.homekit.switch_name == "Guard"
-    assert config.homekit.bridge_name == "Reachy Guard"
+    assert config.homekit.switch_name == "Sentry"
+    assert config.homekit.bridge_name == "Reachy Sentry"
+    assert config.homekit.switch_name == "Sentry"
+    assert config.homekit.detection_name == "Detection"
     assert config.homekit.detection_name == "Detection"
     assert config.schedule.windows == ()
+    assert config.sentry.run_after_reboot is False
 
 
 def test_defaults_match_when_the_file_is_absent(monkeypatch, tmp_path):
@@ -24,6 +27,7 @@ def test_defaults_match_when_the_file_is_absent(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     config = from_dict({})
     assert config.robot.host == "reachy-mini.local"
+    assert config.sentry.run_after_reboot is False
     assert config.robot.fallbacks == DOCUMENTED_FALLBACKS
     assert config.schedule.windows == ()
 
@@ -83,33 +87,21 @@ def test_a_saved_schedule_is_not_migrated(tmp_path):
     assert kept["schedule"]["windows"]
 
 
-def test_previous_data_dir_moves_once_and_switch_keys_keep_their_values(tmp_path, monkeypatch):
-    from reachy_homekit_camera.legacy import migrate_state_keys, move_tree_if_absent, previous_slug
-    from reachy_homekit_camera.statefile import SwitchState
+def test_switch_keys_keep_their_values(tmp_path):
+    from reachy_sentry.legacy import migrate_state_keys
+    from reachy_sentry.statefile import SwitchState
 
-    monkeypatch.setenv("HOME", str(tmp_path))
-    old = tmp_path / ".local" / "share" / previous_slug()
-    old.mkdir(parents=True)
-    (old / "pairing.json").write_text('{"pin":"111-11-222","setup_id":"ABCD"}', encoding="utf-8")
-    (old / "homekit.state").write_text("state", encoding="utf-8")
     raw = {"be" + "waken": True, "de" + "tectie": False}
     assert migrate_state_keys(raw) is True
-    assert raw == {"guard": True, "detection": False}
-    new = tmp_path / ".local" / "share" / "reachy-guard"
-    assert move_tree_if_absent(new, old) is True
-    assert (new / "pairing.json").is_file()
-    assert (new / "homekit.state").read_text(encoding="utf-8") == "state"
-    assert not old.exists()
-    assert move_tree_if_absent(new, old) is False
-    state = SwitchState(new / "switch.json")
+    assert raw == {"sentry": True, "detection": False}
+    state = SwitchState(tmp_path / "switch.json")
     state._dump({"be" + "waken": True, "de" + "tectie": False})
-    assert state.load_guard() is True
+    assert state.load_sentry() is True
     assert state.load_detection() is False
     import json
 
     saved = json.loads(state.path.read_text(encoding="utf-8"))
-    assert saved == {"guard": True, "detection": False}
-
+    assert saved == {"sentry": True, "detection": False}
 
 
 def test_example_presence_is_empty_and_uses_placeholders_only():
@@ -117,7 +109,7 @@ def test_example_presence_is_empty_and_uses_placeholders_only():
     text = path.read_text(encoding="utf-8")
     assert "192.168" not in text
     config = load_config(path)
-    assert config.presence.auto_guard is False
+    assert config.presence.auto_sentry is False
     assert config.presence.grace_s == 300
     assert config.presence.devices == []
     assert "phone.home.example" in text
@@ -126,6 +118,6 @@ def test_example_presence_is_empty_and_uses_placeholders_only():
 def test_presence_defaults_when_omitted(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     config = from_dict({})
-    assert config.presence.auto_guard is False
+    assert config.presence.auto_sentry is False
     assert config.presence.grace_s == 300
     assert config.presence.devices == []

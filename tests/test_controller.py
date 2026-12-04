@@ -2,17 +2,17 @@ import math
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from reachy_homekit_camera.controller import GuardController, GuardSettings
-from reachy_homekit_camera.guard import Schedule, Window
-from reachy_homekit_camera.patrol import Pose
+from reachy_sentry.controller import SentryController, SentrySettings
+from reachy_sentry.sentry import Schedule, Window
+from reachy_sentry.patrol import Pose
 
 NOW = datetime(2026, 6, 3, 12, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
 
 
-def controller(**kwargs) -> GuardController:
+def controller(**kwargs) -> SentryController:
     schedule = Schedule("Europe/Amsterdam", (Window(frozenset(range(7)), 0, 24 * 60),))
-    settings = GuardSettings(schedule=schedule, poses=kwargs.pop("poses", []), patrol_interval_s=30, **kwargs)
-    return GuardController(settings)
+    settings = SentrySettings(schedule=schedule, poses=kwargs.pop("poses", []), patrol_interval_s=30, **kwargs)
+    return SentryController(settings)
 
 
 def test_wake_movement_masks_the_motion_that_would_otherwise_fire():
@@ -20,7 +20,7 @@ def test_wake_movement_masks_the_motion_that_would_otherwise_fire():
     guard.prime(robot_awake=False)
     guard.set_switch(True)
     decision = guard.tick(NOW, 0.0, motion_score=100, cx=0.9, cy=0.0)
-    assert decision.guarding and decision.wake
+    assert decision.sentry and decision.wake
     assert decision.masked and not decision.motion_rising
     assert decision.head is None
 
@@ -72,11 +72,11 @@ def test_switch_off_keeps_guarding_while_the_schedule_is_open():
     guard = controller()
     guard.prime(robot_awake=True)
     guard.set_switch(True)
-    assert guard.tick(NOW, 1.0, motion_score=0).guard_reason == "guard_switch"
+    assert guard.tick(NOW, 1.0, motion_score=0).sentry_reason == "sentry_switch"
     guard.set_switch(False)
     decision = guard.tick(NOW, 2.0, motion_score=100, cx=1, cy=0)
-    assert decision.guarding and not decision.sleep
-    assert decision.guard_reason == "schedule"
+    assert decision.sentry and not decision.sleep
+    assert decision.sentry_reason == "schedule"
     assert decision.notify_why != "guard off"
 
 

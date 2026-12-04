@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from reachy_homekit_camera.doa import doa_to_yaw, norm_to_pixel, offset_to_yaw_pitch
+from reachy_sentry.doa import doa_to_yaw, norm_to_pixel, offset_to_yaw_pitch
 
 
 def test_front_is_zero_yaw():

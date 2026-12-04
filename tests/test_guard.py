@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from reachy_homekit_camera.guard import Schedule, Window, guard_reason, is_guarding, parse_clock, window_from_dict
+from reachy_sentry.sentry import Schedule, Window, sentry_reason, is_sentry, parse_clock, window_from_dict
 
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 
@@ -19,23 +19,23 @@ def all_day() -> Schedule:
 def test_guarding_is_switch_or_schedule():
     schedule = all_day()
     now = at(2026, 6, 3, 15, 0)
-    assert is_guarding(True, schedule, now)
-    assert is_guarding(False, schedule, now)
-    assert guard_reason(True, True) == "guard_switch"
-    assert guard_reason(False, True) == "schedule"
-    assert guard_reason(False, False) is None
+    assert is_sentry(True, schedule, now)
+    assert is_sentry(False, schedule, now)
+    assert sentry_reason(True, True) == "sentry_switch"
+    assert sentry_reason(False, True) == "schedule"
+    assert sentry_reason(False, False) is None
 
 
 def test_switch_on_guards_even_outside_the_schedule():
     window = Window(frozenset(range(5)), parse_clock("09:00"), parse_clock("17:00"))
     schedule = Schedule("Europe/Amsterdam", (window,))
     wednesday = at(2026, 6, 3, 18, 0)
-    assert is_guarding(True, schedule, wednesday)
+    assert is_sentry(True, schedule, wednesday)
     assert not schedule.allows(wednesday)
-    assert is_guarding(True, schedule, at(2026, 6, 3, 9, 0))
+    assert is_sentry(True, schedule, at(2026, 6, 3, 9, 0))
     sunday = at(2026, 6, 7, 12, 0)
-    assert is_guarding(True, schedule, sunday)
-    assert not is_guarding(False, schedule, sunday)
+    assert is_sentry(True, schedule, sunday)
+    assert not is_sentry(False, schedule, sunday)
 
 
 def test_overnight_window_uses_the_start_day():
@@ -51,9 +51,9 @@ def test_empty_schedule_leaves_guarding_to_the_switch():
     schedule = Schedule("Europe/Amsterdam", ())
     moment = at(2026, 1, 1, 3, 0)
     assert not schedule.allows(moment)
-    assert is_guarding(True, schedule, moment)
-    assert not is_guarding(False, schedule, moment)
-    assert guard_reason(True, False) == "guard_switch"
+    assert is_sentry(True, schedule, moment)
+    assert not is_sentry(False, schedule, moment)
+    assert sentry_reason(True, False) == "sentry_switch"
 
 
 def test_day_names_and_end_of_day():

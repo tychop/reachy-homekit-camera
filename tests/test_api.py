@@ -13,10 +13,10 @@ pytest.importorskip("fastapi")
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from reachy_homekit_camera.config import from_dict
-from reachy_homekit_camera.robot import MockRobot
-from reachy_homekit_camera.runtime import Runtime
-from reachy_homekit_camera.web import mount_fastapi
+from reachy_sentry.config import from_dict
+from reachy_sentry.robot import MockRobot
+from reachy_sentry.runtime import Runtime
+from reachy_sentry.web import mount_fastapi
 
 
 class _State:
@@ -40,7 +40,7 @@ class _Root:
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     config = from_dict({})
     config.config_path = tmp_path / "config.yaml"
     robot = MockRobot(width=config.camera.width, height=config.camera.height)
@@ -65,7 +65,7 @@ def test_every_ui_route_is_not_a_422(client):
     assert body["ready"] is True
     assert body["homekit"]["pin"] == "321-45-678"
     assert body["detection"] is True
-    assert body["guard_reason"] is None
+    assert body["sentry_reason"] is None
     assert body["homekit"]["uri"].startswith("X-HM://")
     assert "request" not in status.text
 
@@ -79,7 +79,7 @@ def test_every_ui_route_is_not_a_422(client):
     assert qr.headers["content-type"].startswith("image/png")
     assert qr.content[:8] == b"\x89PNG\r\n\x1a\n"
 
-    guard = http.post("/api/guard", json={"on": True})
+    guard = http.post("/api/sentry", json={"on": True})
     assert guard.status_code == 200
     assert guard.json()["on"] is True
     detection = http.post("/api/detection", json={"on": False})
@@ -98,12 +98,16 @@ def test_every_ui_route_is_not_a_422(client):
     assert sensitivity.status_code == 200
     assert sensitivity.json()["value"] == 0.4
 
-    face = http.post("/api/faces", json={"name": "Tycho"})
-    assert face.status_code == 200, face.text
-    person_id = face.json()["id"]
-
-    removed = http.delete(f"/api/faces/{person_id}")
-    assert removed.status_code == 200
+    face = http.post("/api/faces", json={"name": "Sample"})
+    assert face.status_code != 422, face.text
+    if face.status_code == 200:
+        person_id = face.json()["id"]
+        removed = http.delete(f"/api/faces/{person_id}")
+        assert removed.status_code == 200
+    else:
+        # A drawing or an empty view is not a person. The route still answered.
+        assert face.status_code == 400, face.text
+        assert face.json()["error"] == "No face in the picture."
 
     wake = http.post("/api/wake")
     assert wake.status_code == 200
@@ -147,14 +151,14 @@ def test_saved_schedule_shows_up_in_status(client):
 def test_presence_config_and_manual_override_round_trip(client):
     http, _runtime = client
     payload = {
-        "auto_guard": True,
+        "auto_sentry": True,
         "grace_s": 120,
         "devices": [{"name": "Phone", "address": "phone.home.example"}],
     }
     saved = http.post("/api/presence/config", json=payload)
     assert saved.status_code == 200, saved.text
     body = saved.json()
-    assert body["auto_guard"] is True
+    assert body["auto_sentry"] is True
     assert body["grace_s"] == 120
     assert body["devices"] == payload["devices"]
     assert http.get("/api/status").json()["presence"]["devices"] == payload["devices"]
@@ -168,7 +172,7 @@ def test_presence_config_and_manual_override_round_trip(client):
     assert status["detection"] is True
 
     # A manual Guard click is not undone when someone comes home.
-    assert http.post("/api/guard", json={"on": True}).status_code == 200
+    assert http.post("/api/sentry", json={"on": True}).status_code == 200
     home = http.post("/api/presence", json={"home": True})
     assert home.status_code == 200
     assert home.json()["state"] == "home"

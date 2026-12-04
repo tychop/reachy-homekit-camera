@@ -1,4 +1,4 @@
-from reachy_homekit_camera.host import (
+from reachy_sentry.host import (
     DEFAULT_HOST,
     DOCUMENTED_FALLBACKS,
     candidate_hosts,
@@ -7,7 +7,8 @@ from reachy_homekit_camera.host import (
 )
 
 
-def test_default_order_is_localhost_then_mdns_then_documented_fallbacks():
+def test_default_order_is_localhost_then_mdns_then_documented_fallbacks(monkeypatch):
+    monkeypatch.delenv("REACHY_SENTRY_HOST", raising=False)
     hosts = candidate_hosts()
     assert hosts == ["127.0.0.1", "reachy-mini.local", "reachy-mini.home"]
     assert DEFAULT_HOST == "reachy-mini.local"
@@ -15,7 +16,7 @@ def test_default_order_is_localhost_then_mdns_then_documented_fallbacks():
 
 
 def test_override_skips_the_search_list(monkeypatch):
-    monkeypatch.delenv("REACHY_GUARD_HOST", raising=False)
+    monkeypatch.delenv("REACHY_SENTRY_HOST", raising=False)
     assert candidate_hosts(override="reachy-mini.home") == ["reachy-mini.home"]
 
 

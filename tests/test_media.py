@@ -1,6 +1,6 @@
-from reachy_homekit_camera.fmp4 import build_fragment, build_init_segment, iter_boxes
-from reachy_homekit_camera.fmp4 import FrameSample
-from reachy_homekit_camera.nal import AnnexBParser
+from reachy_sentry.fmp4 import build_fragment, build_init_segment, iter_boxes
+from reachy_sentry.fmp4 import FrameSample
+from reachy_sentry.nal import AnnexBParser
 
 
 def annex(*nals: bytes) -> bytes:

@@ -5,18 +5,18 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from reachy_homekit_camera.controller import GuardController, GuardSettings
-from reachy_homekit_camera.guard import Schedule, Window
-from reachy_homekit_camera.motion_detect import measure
-from reachy_homekit_camera.patrol import Pose
+from reachy_sentry.controller import SentryController, SentrySettings
+from reachy_sentry.sentry import Schedule, Window
+from reachy_sentry.motion_detect import measure
+from reachy_sentry.patrol import Pose
 
 NOW = datetime(2026, 6, 3, 12, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
 
 
-def guard(detection: bool) -> GuardController:
+def guard(detection: bool) -> SentryController:
     schedule = Schedule("Europe/Amsterdam", (Window(frozenset(range(7)), 0, 24 * 60),))
-    settings = GuardSettings(schedule=schedule, poses=[Pose(15, 2, None, 1.5, 3.0)], patrol_interval_s=0)
-    controller = GuardController(settings)
+    settings = SentrySettings(schedule=schedule, poses=[Pose(15, 2, None, 1.5, 3.0)], patrol_interval_s=0)
+    controller = SentryController(settings)
     controller.detection_enabled = detection
     controller.prime(True)
     controller.set_switch(True)
@@ -26,7 +26,7 @@ def guard(detection: bool) -> GuardController:
 def test_detection_off_skips_turns_sounds_and_motion_but_patrols():
     controller = guard(False)
     decision = controller.tick(NOW, 5.0, motion_score=100, cx=-0.8, cy=0.0, speech=True, doa_rad=0.0)
-    assert decision.guarding
+    assert decision.sentry
     assert not decision.motion_rising
     assert not decision.motion_latched
     assert decision.head is not None
@@ -37,11 +37,11 @@ def test_detection_off_skips_turns_sounds_and_motion_but_patrols():
 def test_detection_does_not_play_a_sound(tmp_path, monkeypatch):
     import threading
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
-    from reachy_homekit_camera.config import from_dict
-    from reachy_homekit_camera.controller import Decision
-    from reachy_homekit_camera.robot import MockRobot
-    from reachy_homekit_camera.runtime import Runtime
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
+    from reachy_sentry.config import from_dict
+    from reachy_sentry.controller import Decision
+    from reachy_sentry.robot import MockRobot
+    from reachy_sentry.runtime import Runtime
 
     robot = MockRobot()
     runtime = Runtime(from_dict({}), robot, threading.Event(), "127.0.0.1")
@@ -49,7 +49,7 @@ def test_detection_does_not_play_a_sound(tmp_path, monkeypatch):
         0.0,
         None,
         Decision(
-            guarding=True,
+            sentry=True,
             schedule_open=True,
             wake=False,
             sleep=False,
@@ -93,10 +93,10 @@ def test_measure_includes_score_centroid_bbox_and_region():
 def test_detection_saves_a_thumbnail(tmp_path, monkeypatch):
     import threading
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
-    from reachy_homekit_camera.config import from_dict
-    from reachy_homekit_camera.robot import MockRobot
-    from reachy_homekit_camera.runtime import Runtime
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
+    from reachy_sentry.config import from_dict
+    from reachy_sentry.robot import MockRobot
+    from reachy_sentry.runtime import Runtime
 
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     frame = np.zeros((48, 64, 3), dtype=np.uint8)

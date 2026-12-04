@@ -5,9 +5,9 @@ import math
 
 import numpy as np
 
-from reachy_homekit_camera.controller import HeadCommand
-from reachy_homekit_camera.motionlog import MotionLog, rpy_deg_from_matrix
-from reachy_homekit_camera.robot import SdkRobot
+from reachy_sentry.controller import HeadCommand
+from reachy_sentry.motionlog import MotionLog, rpy_deg_from_matrix
+from reachy_sentry.robot import SdkRobot
 
 
 def _rotation(roll: float, pitch: float, yaw: float) -> np.ndarray:
@@ -50,10 +50,10 @@ def test_log_rotates_under_the_cap_and_keeps_the_newest(tmp_path):
 
 
 def test_command_is_logged_and_patrol_behaviour_is_unchanged(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
-    from reachy_homekit_camera.config import from_dict
-    from reachy_homekit_camera.robot import MockRobot
-    from reachy_homekit_camera.runtime import Runtime
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
+    from reachy_sentry.config import from_dict
+    from reachy_sentry.robot import MockRobot
+    from reachy_sentry.runtime import Runtime
     import threading
 
     config = from_dict({})
@@ -90,7 +90,7 @@ def test_sample_pose_reports_head_rpy_and_body_joint():
 
 
 def test_ik_exception_is_logged(monkeypatch):
-    monkeypatch.setattr("reachy_homekit_camera.robot._head_pose", lambda yaw, pitch: None)
+    monkeypatch.setattr("reachy_sentry.robot._head_pose", lambda yaw, pitch, z_mm=None: None)
 
     class Mini:
         def goto_target(self, **kwargs):
@@ -118,13 +118,13 @@ def test_motion_log_endpoint(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from reachy_homekit_camera.config import from_dict
-    from reachy_homekit_camera.robot import MockRobot
-    from reachy_homekit_camera.runtime import Runtime
-    from reachy_homekit_camera.web import mount_fastapi
+    from reachy_sentry.config import from_dict
+    from reachy_sentry.robot import MockRobot
+    from reachy_sentry.runtime import Runtime
+    from reachy_sentry.web import mount_fastapi
     import threading
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     for index in range(3):
         runtime.motion.write({"kind": "pose", "i": index})

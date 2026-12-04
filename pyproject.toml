@@ -1,33 +1,44 @@
 [project]
-name = "reachy-homekit-camera"
-version = "0.1.29"
-description = "Reachy Guard: Reachy Mini Wireless as a HomeKit camera with a guard schedule."
+name = "reachy_sentry"
+version = "0.1.34"
+description = "Reachy Sentry: Reachy Mini Wireless as a HomeKit camera with a sentry schedule."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
   "HAP-python>=5.1",
-  "numpy",
+  # Same floor as reachy-mini. No upper bound: an exact pin would not match
+  # every robot, and a ceiling would downgrade a newer numpy already installed.
+  "numpy>=2.2.5",
   "Pillow",
   "PyYAML",
   "qrcode",
+  # 5.x drops the Haar cascade used for faces.
+  "opencv-python-headless>=4.8,<5",
+  # Same pin as reachy-mini, so a store install does not float the runtime.
+  "onnxruntime==1.27.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest", "fastapi", "httpx"]
+# The store installs dependencies, not extras. These names still resolve.
 faces = ["opencv-python-headless>=4.8,<5"]
-persons = ["onnxruntime"]
+persons = ["onnxruntime==1.27.0"]
 
 [project.scripts]
-reachy-homekit = "reachy_homekit_camera.cli:main"
+reachy-sentry = "reachy_sentry.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
 
 [project.entry-points."reachy_mini_apps"]
-reachy_homekit_camera = "reachy_homekit_camera.main:ReachyHomekitApp"
+reachy_sentry = "reachy_sentry.main:ReachySentry"
 
 [tool.setuptools.packages.find]
-include = ["reachy_homekit_camera*"]
+include = ["reachy_sentry*"]
 
 [tool.setuptools.package-data]
-reachy_homekit_camera = ["static/*"]
+reachy_sentry = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

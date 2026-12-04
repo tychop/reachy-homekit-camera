@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from reachy_homekit_camera.audio import wrap_adts, AdtsParser
-from reachy_homekit_camera.encoder import ffmpeg_video_command
-from reachy_homekit_camera.recording import (
+from reachy_sentry.audio import wrap_adts, AdtsParser
+from reachy_sentry.encoder import ffmpeg_video_command
+from reachy_sentry.recording import (
     FrameRing,
     RecordingSession,
     ffmpeg_fmp4_command,
@@ -22,8 +22,8 @@ from reachy_homekit_camera.recording import (
     selected_video,
     wrap_low_priority,
 )
-from reachy_homekit_camera.fmp4 import build_init_segment, describe_fragment, describe_segment
-from reachy_homekit_camera.homekit_access import AccessLog
+from reachy_sentry.fmp4 import build_init_segment, describe_fragment, describe_segment
+from reachy_sentry.homekit_access import AccessLog
 
 
 def test_ffmpeg_command_scales_to_the_selected_size():
@@ -102,11 +102,11 @@ def test_hds_events_are_kept_on_the_access_log():
 
 
 def test_test_recording_pushes_motion_and_leaves_the_switches(tmp_path, monkeypatch):
-    from reachy_homekit_camera.config import from_dict
-    from reachy_homekit_camera.robot import MockRobot
-    from reachy_homekit_camera.runtime import Runtime
+    from reachy_sentry.config import from_dict
+    from reachy_sentry.robot import MockRobot
+    from reachy_sentry.runtime import Runtime
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     config = from_dict({})
     config.config_path = tmp_path / "config.yaml"
     robot = MockRobot(width=config.camera.width, height=config.camera.height)
@@ -172,7 +172,7 @@ def test_recording_session_init_segment_matches_the_selected_size():
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 def test_recording_session_init_segment_includes_aac(tmp_path):
-    from reachy_homekit_camera.audio import AdtsParser
+    from reachy_sentry.audio import AdtsParser
 
     adts = subprocess.run(
         [
@@ -299,7 +299,7 @@ def test_ffmpeg_fmp4_command_uses_homekit_fragment_flags():
 
 
 def test_wrap_low_priority_prefixes_nice_when_available(monkeypatch):
-    monkeypatch.setattr("reachy_homekit_camera.recording.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"nice", "ionice"} else None)
+    monkeypatch.setattr("reachy_sentry.recording.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"nice", "ionice"} else None)
     wrapped = wrap_low_priority(["ffmpeg", "-y"])
     assert wrapped[:6] == ["ionice", "-c", "2", "-n", "7", "nice"] or wrapped[:5] == ["ionice", "-c", "2", "-n", "7"]
     assert wrapped[-2:] == ["ffmpeg", "-y"]
@@ -314,8 +314,8 @@ def test_wrap_adts_round_trips_a_raw_aac_frame():
 
 
 def test_recording_progress_waits_for_audio_and_a_full_preroll():
-    from reachy_homekit_camera.nal import AnnexBParser
-    from reachy_homekit_camera.pipeline import Pipeline
+    from reachy_sentry.nal import AnnexBParser
+    from reachy_sentry.pipeline import Pipeline
 
     def annex(*nals: bytes) -> bytes:
         return b"".join(b"\x00\x00\x00\x01" + nal for nal in nals)
@@ -356,8 +356,8 @@ def test_recording_progress_waits_for_audio_and_a_full_preroll():
 
 
 def test_complete_fragments_are_capped_at_fragment_length():
-    from reachy_homekit_camera.pipeline import _complete_fragments
-    from reachy_homekit_camera.prebuffer import AccessUnit
+    from reachy_sentry.pipeline import _complete_fragments
+    from reachy_sentry.prebuffer import AccessUnit
 
     def unit(key, duration=1 / 15):
         return AccessUnit(annexb=b"\x00", nals=(b"\x65" if key else b"\x41",), is_keyframe=key, t=0, duration_s=duration)

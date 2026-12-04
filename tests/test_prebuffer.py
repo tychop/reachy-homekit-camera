@@ -1,6 +1,6 @@
 import pytest
 
-from reachy_homekit_camera.prebuffer import AccessUnit, Prebuffer
+from reachy_sentry.prebuffer import AccessUnit, Prebuffer
 
 
 def unit(t, key=False):

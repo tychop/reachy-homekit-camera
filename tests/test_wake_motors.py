@@ -1,7 +1,7 @@
 """wake_up() without torque only plays the sound. Enable the motors first."""
 
-from reachy_homekit_camera import robot as robot_mod
-from reachy_homekit_camera.robot import SdkRobot
+from reachy_sentry import robot as robot_mod
+from reachy_sentry.robot import SdkRobot
 
 
 class _Mini:

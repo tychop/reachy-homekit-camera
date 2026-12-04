@@ -1,4 +1,4 @@
-# Reachy Guard. Copy to ~/.config/reachy-guard/config.yaml to change it.
+# Reachy Sentry. Copy to ~/.config/reachy-sentry/config.yaml to change it.
 # The default host is the mDNS name. DHCP may change the address.
 # Extra hostnames only. Put a raw address in your local config or pass --host.
 
@@ -12,21 +12,25 @@ robot:
 
 homekit:
   name: Reachy Mini
-  bridge_name: Reachy Guard
-  switch_name: Guard
+  bridge_name: Reachy Sentry
+  switch_name: Sentry
   detection_name: Detection
   port: 51827
-  # false (default): one standalone camera accessory with the Guard and Detection switches on it.
+  # false (default): one standalone camera accessory with the Sentry and Detection switches on it.
   # Home hubs only set up Secure Video recording for a standalone camera.
   # true: the old bridge with separate switch accessories (its own pairing; no recordings).
   bridge: false
   pin: null
   advertise_ip: null
 
-guard:
+sentry:
   timezone: Europe/Amsterdam
+  # Off until the control page "Run after reboot" switch is turned on.
+  run_after_reboot: false
+  pattern_on: sweep
+  pattern_off: pet
   # 0 = stay awake for the whole app run. A positive number of seconds
-  # is the idle timeout: sleep only after guarding has been off that long.
+  # is the idle timeout: sleep only after sentry has been off that long.
   idle_sleep_s: 0
   sleep_when_idle: false
   motion_hold_s: 8
@@ -46,15 +50,15 @@ guard:
 
 schedule:
   timezone: Europe/Amsterdam
-  # Empty: only the Guard switch guards. A window also guards while Guard is off.
+  # Empty: only the Sentry switch is on duty. A window also is, while Sentry is off.
   edited: false
   windows: []
 
 
-# Optional: auto-guard when nobody is home, from devices on the home Wi-Fi.
+# Optional: auto-sentry when nobody is home, from devices on the home Wi-Fi.
 # Keep real addresses in this private file only; never commit them.
 presence:
-  auto_guard: false
+  auto_sentry: false
   grace_s: 300
   devices: []
   # Example only (not a real device):

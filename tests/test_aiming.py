@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from reachy_homekit_camera.aiming import (
+from reachy_sentry.aiming import (
     HEAD_YAW_LIMIT_DEG,
     PITCH_MAX_DEG,
     PITCH_MIN_DEG,
@@ -16,10 +16,10 @@ from reachy_homekit_camera.aiming import (
     absolute_look,
     whole_frame,
 )
-from reachy_homekit_camera.controller import GuardController, GuardSettings, HeadCommand
-from reachy_homekit_camera.guard import Schedule, Window
-from reachy_homekit_camera.motion_detect import measure
-from reachy_homekit_camera.patrol import Pose
+from reachy_sentry.controller import SentryController, SentrySettings, HeadCommand
+from reachy_sentry.sentry import Schedule, Window
+from reachy_sentry.motion_detect import measure
+from reachy_sentry.patrol import Pose
 
 NOW = datetime(2026, 6, 3, 12, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
 
@@ -71,14 +71,14 @@ def test_wandering_doa_does_not_turn():
     assert heard is None
 
 
-def _guard() -> GuardController:
+def _guard() -> SentryController:
     schedule = Schedule("Europe/Amsterdam", (Window(frozenset(range(7)), 0, 24 * 60),))
-    settings = GuardSettings(
+    settings = SentrySettings(
         schedule=schedule,
         poses=[Pose(15, 2, None, 1.0, 1.0)],
         patrol_interval_s=0,
     )
-    guard = GuardController(settings)
+    guard = SentryController(settings)
     guard.prime(True)
     guard.set_switch(True)
     return guard
@@ -112,7 +112,7 @@ def test_full_frame_motion_is_ignored_and_a_blob_returns_to_patrol():
 
 def test_either_switch_or_schedule_raises_motion_and_neither_does_not():
     closed = Schedule("Europe/Amsterdam", (Window(frozenset({0}), 0, 60),))
-    by_switch = GuardController(GuardSettings(schedule=closed, poses=[], patrol_interval_s=30))
+    by_switch = SentryController(SentrySettings(schedule=closed, poses=[], patrol_interval_s=30))
     by_switch.prime(True)
     by_switch.set_switch(True)
     by_switch.patrol.next_mono = 20
@@ -120,34 +120,34 @@ def test_either_switch_or_schedule_raises_motion_and_neither_does_not():
     for step in range(3):
         decision = by_switch.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
     assert decision is not None
-    assert decision.guarding and decision.guard_reason == "guard_switch"
+    assert decision.sentry and decision.sentry_reason == "sentry_switch"
     assert decision.motion_rising
     assert decision.notify_why == "local motion"
 
-    quiet = GuardController(GuardSettings(schedule=closed, poses=[], patrol_interval_s=30))
+    quiet = SentryController(SentrySettings(schedule=closed, poses=[], patrol_interval_s=30))
     quiet.prime(True)
     for step in range(3):
         decision = quiet.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
     assert decision is not None
-    assert not decision.guarding
-    assert decision.guard_reason is None
+    assert not decision.sentry
+    assert decision.sentry_reason is None
     assert not decision.motion_rising
-    assert decision.notify_why == "guard off and outside the schedule"
+    assert decision.notify_why == "sentry off and outside the schedule"
 
     wednesday = Schedule("Europe/Amsterdam", (Window(frozenset({2}), 9 * 60, 17 * 60),))
-    by_schedule = GuardController(GuardSettings(schedule=wednesday, poses=[], patrol_interval_s=30))
+    by_schedule = SentryController(SentrySettings(schedule=wednesday, poses=[], patrol_interval_s=30))
     by_schedule.prime(True)
     by_schedule.patrol.next_mono = 20
     for step in range(3):
         decision = by_schedule.tick(NOW, 5.0 + step * 0.1, motion_score=100, cx=-0.8, cy=0.2, bbox=[10, 20, 40, 50])
     assert decision is not None
-    assert decision.guard_reason == "schedule"
+    assert decision.sentry_reason == "schedule"
     assert decision.motion_rising
 
 
 def test_late_goto_tick_does_not_abort_the_antenna_wiggle(monkeypatch):
-    monkeypatch.setattr("reachy_homekit_camera.robot._head_pose", lambda yaw, pitch: "pose")
-    from reachy_homekit_camera.robot import SdkRobot
+    monkeypatch.setattr("reachy_sentry.robot._head_pose", lambda yaw, pitch, z_mm=None: "pose")
+    from reachy_sentry.robot import SdkRobot
 
     class Mini:
         def __init__(self) -> None:
@@ -168,10 +168,10 @@ def test_late_goto_tick_does_not_abort_the_antenna_wiggle(monkeypatch):
 
 
 def test_detection_turn_is_absolute_and_wiggles_without_sound(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
-    from reachy_homekit_camera.config import from_dict
-    from reachy_homekit_camera.robot import MockRobot
-    from reachy_homekit_camera.runtime import Runtime
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
+    from reachy_sentry.config import from_dict
+    from reachy_sentry.robot import MockRobot
+    from reachy_sentry.runtime import Runtime
 
     robot = MockRobot()
     robot.yaw_deg = 20

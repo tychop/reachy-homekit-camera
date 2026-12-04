@@ -3,14 +3,14 @@
 import importlib
 import pkgutil
 
-import reachy_homekit_camera
+import reachy_sentry
 
 
 def test_every_package_module_imports():
-    prefix = reachy_homekit_camera.__name__ + "."
+    prefix = reachy_sentry.__name__ + "."
     names = []
-    for module in pkgutil.walk_packages(reachy_homekit_camera.__path__, prefix):
+    for module in pkgutil.walk_packages(reachy_sentry.__path__, prefix):
         importlib.import_module(module.name)
         names.append(module.name)
-    assert "reachy_homekit_camera.main" in names
+    assert "reachy_sentry.main" in names
     assert len(names) > 10

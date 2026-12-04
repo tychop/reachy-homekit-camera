@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#07080c" />
+  <title>Reachy Sentry</title>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <div class="atmosphere" aria-hidden="true"></div>
+  <header class="top">
+    <div class="brand">
+      <p class="kicker">Reachy Mini Wireless</p>
+      <h1>Reachy Sentry</h1>
+    </div>
+    <p id="connection" class="connection" data-state="connecting">Connecting…</p>
+  </header>
+
+  <main>
+    <section class="hero" aria-label="Live camera">
+      <div class="viewport" id="viewport">
+        <img id="view" alt="Live camera view" src="/api/snapshot.jpg" width="640" height="480" />
+        <div class="hero-overlay">
+          <div class="badges" id="badges">
+            <span id="badge-sentry" class="badge">Idle</span>
+            <span id="badge-detection" class="badge">Detection off</span>
+            <span id="badge-motion" class="badge mute">No motion yet</span>
+          </div>
+          <p id="caption" class="caption">The picture appears once the robot is awake.</p>
+          <div class="save-view">
+            <label for="save-view-pattern">Save into</label>
+            <select id="save-view-pattern" aria-label="Pattern that receives this view"></select>
+            <button id="save-view" type="button">Save this view</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="stack stack-primary">
+      <section class="card" id="card-switches" aria-labelledby="switches-title">
+        <h2 id="switches-title" class="visually-hidden">Sentry</h2>
+        <div class="switch-row">
+          <div>
+            <h3>Sentry</h3>
+            <p class="hint">On when nobody is home. A Home automation should turn this on when the last person leaves and off when someone arrives. A schedule below can also run while this switch is off.</p>
+          </div>
+          <button id="sentry" class="toggle" type="button" role="switch" aria-checked="false" aria-label="Sentry">
+            <span class="knob"></span>
+            <span class="toggle-text">Off</span>
+          </button>
+        </div>
+        <div class="switch-row">
+          <div>
+            <h3>Detection</h3>
+            <p class="hint">When off, the head does not turn toward motion or sound, and HomeKit motion is not raised. The pattern still runs while sentry is on.</p>
+          </div>
+          <button id="detection" class="toggle" type="button" role="switch" aria-checked="true" aria-label="Detection">
+            <span class="knob"></span>
+            <span class="toggle-text">On</span>
+          </button>
+        </div>
+        <div class="switch-row">
+          <div>
+            <h3>Run after reboot</h3>
+            <p class="hint">When on, Reachy Sentry starts again after a power cycle. When off, it does not. A wake or an antenna tap can still start it.</p>
+          </div>
+          <button id="run-after-reboot" class="toggle" type="button" role="switch" aria-checked="false" aria-label="Run after reboot">
+            <span class="knob"></span>
+            <span class="toggle-text">Off</span>
+          </button>
+        </div>
+        <div class="pattern-pickers">
+          <label>While Sentry is on
+            <select id="pattern-on" aria-label="Pattern while Sentry is on"></select>
+            <p id="pattern-on-help" class="hint"></p>
+          </label>
+          <label>While Sentry is off
+            <select id="pattern-off" aria-label="Pattern while Sentry is off"></select>
+            <p id="pattern-off-help" class="hint"></p>
+          </label>
+        </div>
+        <p id="pattern-running" class="hint"></p>
+        <p id="patterns-error" class="error" hidden></p>
+        <dl class="facts" id="facts">
+          <div><dt>Reason</dt><dd id="fact-reason">—</dd></div>
+          <div><dt>Schedule</dt><dd id="fact-schedule">—</dd></div>
+          <div><dt>Motion</dt><dd id="fact-motion">—</dd></div>
+          <div><dt>Latest</dt><dd id="fact-latest">—</dd></div>
+          <div><dt>Face</dt><dd id="fact-face">—</dd></div>
+          <div><dt>Detector</dt><dd id="fact-detector">—</dd></div>
+          <div><dt>Encoder</dt><dd id="fact-encoder">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="sensitivity-title">
+        <h2 id="sensitivity-title">Sensitivity</h2>
+        <p class="hint">How much the picture must change to count as motion. Higher reacts to smaller changes, and can false-alarm on shadows or a lamp flickering. Lower ignores small movement.</p>
+        <label class="slider" for="sensitivity">
+          <span class="slider-ends">
+            <span>Less</span>
+            <span id="sensitivity-label">55%</span>
+            <span>More</span>
+          </span>
+          <input id="sensitivity" type="range" min="0" max="100" value="55" aria-valuemin="0" aria-valuemax="100" aria-valuenow="55" aria-label="Motion sensitivity" />
+        </label>
+      </section>
+
+    </div>
+
+    <div class="stack stack-lower">
+
+      <section class="card" id="card-away" aria-labelledby="away-title">
+        <div class="card-head">
+          <h2 id="away-title">Away mode</h2>
+          <p id="presence-state" class="presence-pill" data-state="unknown">Unknown</p>
+        </div>
+        <p id="presence-seen" class="hint">No reply yet</p>
+        <div class="switch-row">
+          <div>
+            <h3>Auto-sentry when away</h3>
+            <p class="hint">When nobody is home, turn Sentry and Detection on. When someone comes home, turn them off — but only if Away mode turned them on itself.</p>
+          </div>
+          <button id="auto-sentry" class="toggle" type="button" role="switch" aria-checked="false" aria-label="Auto-sentry when away">
+            <span class="knob"></span>
+            <span class="toggle-text">Off</span>
+          </button>
+        </div>
+        <label class="grace" for="presence-grace">
+          <span>Grace period (minutes)</span>
+          <input id="presence-grace" type="number" min="1" step="1" value="5" aria-label="Grace period in minutes" />
+        </label>
+        <p class="hint">iPhones sleep their Wi-Fi. Away starts only after this wait with no answer. Home is detected as soon as a listed device answers.</p>
+        <h3>Devices that mean someone is home</h3>
+        <p class="hint">Add a phone hostname, reserved address, or MAC. These stay in the robot config, not in the app source.</p>
+        <div id="presence-devices" class="devices"></div>
+        <div class="buttons">
+          <button type="button" id="presence-add">Add device</button>
+          <button type="button" id="presence-save" class="primary">Save away settings</button>
+        </div>
+        <details class="explain" id="presence-explain">
+          <summary>How does Reachy know?</summary>
+          <div class="explain-body">
+            <p>Reachy checks whether the listed devices, such as your iPhone, are on your home Wi-Fi (ping and the local neighbor table, including an mDNS name when you give one). iPhones often sleep their Wi-Fi, so Away only starts after the grace period with no answer. Home is detected immediately when a device answers.</p>
+            <p>For a reliable match, turn off Private Wi-Fi address rotation on that phone (or use its fixed address) and give it a reserved address on the router, or use its hostname.</p>
+            <p>You can also drive this from the Home app: an automation “When the last person leaves” can turn the Reachy Sentry switch on, and “When the first person arrives” can turn it off — and the same for the Detection switch. Or call <code>POST /api/presence</code> with <code>{"home": true}</code> or <code>{"home": false}</code>.</p>
+            <p>If you use both Wi-Fi detection and a Home automation, the latest change wins. Away mode only turns off Sentry or Detection if it turned that switch on itself, so a manual or Home automation change is left as you set it.</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="schedule-title">
+        <h2 id="schedule-title">Schedule</h2>
+        <p class="hint">Time zone <span id="tz">Europe/Amsterdam</span>. An end time before the start time runs past midnight. With no window, only the Sentry switch counts. A window without a pattern uses Sweep.</p>
+        <div id="windows" class="windows"></div>
+        <div class="buttons">
+          <button type="button" id="window-add">Add window</button>
+          <button type="button" id="schedule-save" class="primary">Save schedule</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="faces-title">
+        <h2 id="faces-title">Faces</h2>
+        <p class="hint" id="faces-hint">Names are stored only on the robot. Without OpenCV, enrollment uses the center of the picture. Wake the robot first if the image is dark.</p>
+        <form id="enroll" class="inline">
+          <input id="person-name" name="name" placeholder="Name" autocomplete="name" />
+          <button class="primary" type="submit">Enroll from the picture</button>
+        </form>
+        <button type="button" id="wake">Wake the robot to enroll</button>
+        <ul id="people" class="people"></ul>
+        <p id="error" class="error" hidden></p>
+      </section>
+
+      <section class="card" aria-labelledby="homekit-title">
+        <h2 id="homekit-title">Apple Home</h2>
+        <div id="homekit" class="homekit">
+          <p id="homekit-status">HomeKit is starting…</p>
+          <p id="homekit-pin" class="pin" hidden>Code <code id="homekit-code"></code></p>
+          <img id="homekit-qr" alt="HomeKit setup QR code" hidden width="180" height="180" />
+        </div>
+        <p class="hint">Test recording pushes a HomeKit motion event for 12 seconds so the home hub starts a clip. Sentry and Detection stay as they are.</p>
+        <button type="button" id="test-recording" class="primary wide">Test recording</button>
+        <p id="test-recording-status" class="hint"></p>
+      </section>
+
+      <section id="mock" class="card" hidden aria-labelledby="mock-title">
+        <h2 id="mock-title">Simulation</h2>
+        <div class="buttons">
+          <button type="button" data-sim="motion">Motion</button>
+          <button type="button" data-sim="left">Voice left</button>
+          <button type="button" data-sim="right">Voice right</button>
+          <button type="button" data-sim="unknown">Unknown face</button>
+          <button type="button" data-sim="known">Known pattern</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script src="/static/schedule.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

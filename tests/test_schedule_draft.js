@@ -4,7 +4,7 @@ const {
   scheduleSignature,
   shouldApplyServerSchedule,
   shouldApplyServerField,
-} = require("../reachy_homekit_camera/static/schedule.js");
+} = require("../reachy_sentry/static/schedule.js");
 
 const empty = [];
 const draft = [{ days: ["mon", "tue", "wed", "thu", "fri"], start: "18:00", end: "23:00" }];

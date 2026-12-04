@@ -4,8 +4,8 @@ import subprocess
 
 import pytest
 
-from reachy_homekit_camera.audio import AdtsParser, aac_command, audio_specific_config, opus_rtp_command
-from reachy_homekit_camera.fmp4 import (
+from reachy_sentry.audio import AdtsParser, aac_command, audio_specific_config, opus_rtp_command
+from reachy_sentry.fmp4 import (
     AUDIO_TRACK_ID,
     AudioTrack,
     FrameSample,
@@ -13,8 +13,8 @@ from reachy_homekit_camera.fmp4 import (
     build_init_segment,
     iter_boxes,
 )
-from reachy_homekit_camera.nal import AnnexBParser
-from reachy_homekit_camera.pipeline import Pipeline
+from reachy_sentry.nal import AnnexBParser
+from reachy_sentry.pipeline import Pipeline
 
 
 def adts_frame(payload: bytes) -> bytes:
@@ -59,7 +59,7 @@ def test_audio_specific_config_is_aac_lc_32khz_mono():
 
 
 def test_aac_encoder_resamples_the_16khz_capture_to_32khz():
-    from reachy_homekit_camera.audio import aac_command
+    from reachy_sentry.audio import aac_command
 
     command = aac_command("dev")
     assert command[command.index("-ar") + 1] == "32000"
@@ -221,7 +221,7 @@ def test_muxed_file_is_readable_with_both_streams(tmp_path):
 
 
 def test_rtp_sender_starts_audio_next_to_video_and_stops_both(monkeypatch):
-    import reachy_homekit_camera.encoder as encoder
+    import reachy_sentry.encoder as encoder
 
     started = []
 

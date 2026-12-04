@@ -5,15 +5,15 @@ pytest.importorskip("pyhap")
 from pyhap.hksv_recording import SupportedRecordingConfiguration
 from pyhap.util import base64_to_bytes
 
-from reachy_homekit_camera.config import from_dict
-from reachy_homekit_camera.homekit import make_driver, setup_uri
-from reachy_homekit_camera.robot import MockRobot
-from reachy_homekit_camera.runtime import Runtime
+from reachy_sentry.config import from_dict
+from reachy_sentry.homekit import make_driver, setup_uri
+from reachy_sentry.robot import MockRobot
+from reachy_sentry.runtime import Runtime
 import threading
 
 
-def test_camera_exposes_hksv_motion_and_the_guard_switch(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+def test_camera_exposes_hksv_motion_and_the_sentry_switch(tmp_path, monkeypatch):
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({"homekit": {"bridge": True}}), MockRobot(), threading.Event(), "127.0.0.1")
     driver, camera, switch = make_driver(runtime)
     try:
@@ -43,9 +43,9 @@ def test_camera_exposes_hksv_motion_and_the_guard_switch(tmp_path, monkeypatch):
 def test_camera_advertises_aac_lc_recording_audio_and_opus_live_audio(tmp_path, monkeypatch):
     from pyhap.hksv_recording import AudioSampleRate
 
-    from reachy_homekit_camera.homekit import camera_options
+    from reachy_sentry.homekit import camera_options
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     if not runtime.audio_enabled:
         pytest.skip("ffmpeg is not installed")
@@ -65,7 +65,7 @@ def test_camera_advertises_aac_lc_recording_audio_and_opus_live_audio(tmp_path, 
 def test_motion_event_reaches_a_subscribed_controller_and_is_reported(tmp_path, monkeypatch):
     from pyhap.accessory import get_topic
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     driver, camera, _switch = make_driver(runtime)
     try:
@@ -95,14 +95,14 @@ def test_motion_event_reaches_a_subscribed_controller_and_is_reported(tmp_path, 
 def test_recording_offers_what_homekit_secure_video_requires(tmp_path, monkeypatch):
     import pyhap.hksv_recording as hksv
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     driver, camera, _switch = make_driver(runtime)
     try:
         raw = camera.get_service("CameraRecordingManagement").get_characteristic("SupportedVideoRecordingConfiguration").value
         video = hksv.decode_supported_video(base64_to_bytes(raw))
         offered = {(a.width, a.height, a.frame_rate) for item in video for a in item.attributes}
-        from reachy_homekit_camera.homekit import RECORDING_VIDEO_SIZES
+        from reachy_sentry.homekit import RECORDING_VIDEO_SIZES
 
         # The live 640x480@8 stream is not offered for recordings; the hub rejects that size.
         assert offered == set(RECORDING_VIDEO_SIZES)
@@ -125,7 +125,7 @@ def test_recording_offers_what_homekit_secure_video_requires(tmp_path, monkeypat
 
 
 def test_changed_recording_offer_bumps_the_homekit_configuration_number_once(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     versions = []
     for _ in range(3):
@@ -144,7 +144,7 @@ def test_changed_recording_offer_bumps_the_homekit_configuration_number_once(tmp
 
 
 def test_recording_audio_offer_matches_hap_nodejs_byte_for_byte(tmp_path, monkeypatch):
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     if not runtime.audio_enabled:
         pytest.skip("ffmpeg is not installed")
@@ -165,7 +165,7 @@ def test_recording_audio_offer_matches_hap_nodejs_byte_for_byte(tmp_path, monkey
 def test_default_is_a_standalone_camera_with_its_own_identity(tmp_path, monkeypatch):
     from pyhap.const import CATEGORY_CAMERA
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     # An existing bridge pairing must stay untouched (rollback keeps working).
     (tmp_path / "pairing.json").write_text('{"pin": "031-45-154", "setup_id": "ABCD"}')
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
@@ -184,7 +184,7 @@ def test_default_is_a_standalone_camera_with_its_own_identity(tmp_path, monkeypa
         ):
             assert needed in types
         switches = [service for service in camera.services if service.display_name == "Switch"]
-        assert [service.get_characteristic("Name").value for service in switches] == ["Guard", "Detection"]
+        assert [service.get_characteristic("Name").value for service in switches] == ["Sentry", "Detection"]
         switches[0].get_characteristic("On").client_update_value(True)
         assert runtime.switch_on is True
         switches[1].get_characteristic("On").client_update_value(False)
@@ -203,9 +203,9 @@ def test_recording_characteristic_reads_and_writes_are_logged(tmp_path, monkeypa
     from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
     from pyhap.util import base64_to_bytes, to_hap_json
 
-    from reachy_homekit_camera import homekit_access
+    from reachy_sentry import homekit_access
 
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     runtime = Runtime(from_dict({}), MockRobot(), threading.Event(), "127.0.0.1")
     driver, camera, _switch = make_driver(runtime)
     try:
@@ -268,7 +268,7 @@ def test_recording_characteristic_reads_and_writes_are_logged(tmp_path, monkeypa
 def test_describe_value_detects_a_double_encoded_tlv():
     from pyhap.util import to_base64_str
 
-    from reachy_homekit_camera.homekit_access import describe_value
+    from reachy_sentry.homekit_access import describe_value
 
     raw = bytes.fromhex("01 0e 01 01 00 02 09 01 01 01 02 01 00 03 01 03")
     once = to_base64_str(raw)

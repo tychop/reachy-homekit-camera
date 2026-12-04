@@ -3,16 +3,16 @@
 import threading
 import time
 
-from reachy_homekit_camera.config import from_dict
-from reachy_homekit_camera.frames import sleep_jpeg
-from reachy_homekit_camera.robot import MockRobot
-from reachy_homekit_camera.runtime import Runtime
+from reachy_sentry.config import from_dict
+from reachy_sentry.frames import sleep_jpeg
+from reachy_sentry.robot import MockRobot
+from reachy_sentry.runtime import Runtime
 
 
 def _runtime(tmp_path, monkeypatch, idle_sleep_s: float) -> tuple[Runtime, MockRobot]:
-    monkeypatch.setenv("REACHY_GUARD_DATA", str(tmp_path))
+    monkeypatch.setenv("REACHY_SENTRY_DATA", str(tmp_path))
     config = from_dict({})
-    config.guard.idle_sleep_s = idle_sleep_s
+    config.sentry.idle_sleep_s = idle_sleep_s
     config.config_path = tmp_path / "config.yaml"
     robot = MockRobot(width=config.camera.width, height=config.camera.height)
     robot.sleep()
@@ -29,7 +29,7 @@ def _wait_awake(robot: MockRobot) -> None:
 
 def test_start_wakes_and_guard_off_does_not_sleep(tmp_path, monkeypatch):
     runtime, robot = _runtime(tmp_path, monkeypatch, idle_sleep_s=0)
-    assert runtime.config.guard.idle_sleep_s == 0
+    assert runtime.config.sentry.idle_sleep_s == 0
     runtime.start_background()
     try:
         _wait_awake(robot)
@@ -38,7 +38,7 @@ def test_start_wakes_and_guard_off_does_not_sleep(tmp_path, monkeypatch):
         time.sleep(0.2)
         assert robot.awake
         assert "sleep" not in robot.events[robot.events.index("wake") + 1 :]
-        assert runtime.decision_view["guarding"] is False
+        assert runtime.decision_view["sentry"] is False
         assert runtime.latest_frame is not None
         assert not any(event.startswith("pose:") for event in robot.events)
     finally:

@@ -1,4 +1,4 @@
-from reachy_homekit_camera.motion_mask import MotionMask
+from reachy_sentry.motion_mask import MotionMask
 
 
 def test_motion_during_movement_is_suppressed_and_allowed_after_the_tail():

@@ -2,11 +2,40 @@
 
 from pathlib import Path
 
-STATIC = Path(__file__).resolve().parents[1] / "reachy_homekit_camera" / "static"
+STATIC = Path(__file__).resolve().parents[1] / "reachy_sentry" / "static"
 
 
 def _read(*names: str) -> str:
     return "\n".join((STATIC / name).read_text(encoding="utf-8") for name in names)
+
+
+def test_pattern_pickers_show_what_the_pattern_does():
+    html = _read("index.html")
+    js = _read("app.js")
+    assert 'id="pattern-on-help"' in html
+    assert 'id="pattern-off-help"' in html
+    assert 'id="pattern-running"' in html
+    assert "pattern_descriptions" in js
+    assert "Running " in js
+
+
+def test_add_window_defaults_to_overnight_every_day():
+    js = _read("app.js")
+    assert 'days: [...days], start: "23:00", end: "07:00"' in js
+    assert 'const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]' in js
+    assert 'start: "18:00"' not in js
+
+
+def test_run_after_reboot_toggle_defaults_off():
+    html = _read("index.html")
+    js = _read("app.js")
+    assert 'id="run-after-reboot"' in html
+    assert 'aria-label="Run after reboot"' in html
+    button = html.split('id="run-after-reboot"', 1)[1][:240]
+    assert 'aria-checked="false"' in button
+    assert "When on, Reachy Sentry starts again after a power cycle" in html
+    assert "/api/run-after-reboot" in js
+    assert "rebootPending" in js
 
 
 def test_control_page_has_no_home_addresses_or_reload():

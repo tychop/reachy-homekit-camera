@@ -1,18 +1,31 @@
-# Reachy Guard
+---
+title: Reachy Sentry
+emoji: 📷
+colorFrom: yellow
+colorTo: red
+sdk: static
+pinned: false
+short_description: HomeKit sentry camera for Reachy Mini
+tags:
+  - reachy_mini
+  - reachy_mini_python_app
+---
+
+# Reachy Sentry
 
 A HomeKit Secure Video camera that runs on a Reachy Mini Wireless — live view, person notifications, and recordings with audio, entirely on the robot. No Home Assistant, and no Mac left on as a server.
 
 ## What it does
 
-- Appears in Apple Home as a **standalone camera** (not a bridge), with **Guard** and **Detection** switches on the same accessory
+- Appears in Apple Home as a **standalone camera** (not a bridge), with **Sentry** and **Detection** switches on the same accessory
 - **Live view** with microphone audio (Opus over SRTP)
 - **Notifications** when a person is in view (YOLOX-nano on the robot), plus a motion trigger for HomeKit Secure Video
 - **Person tracking** and a **±90° scan** while nobody is in view (body follows the head when the yaw is large)
 - **Recordings with audio** in the Home timeline when a Home hub is present, iCloud+ is available, and Recording Options are set to Stream & Allow Recording
-- A **schedule** and the Guard switch decide when the robot is on duty; everything stays on the robot
-- Optional **Away mode**: the robot can watch listed phones on the home Wi-Fi and turn Guard and Detection on when nobody is home (or you can drive the same thing from a Home automation)
+- A **schedule** and the Sentry switch decide when the robot is on duty; everything stays on the robot
+- Optional **Away mode**: the robot can watch listed phones on the home Wi-Fi and turn Sentry and Detection on when nobody is home (or you can drive the same thing from a Home automation)
 
-Detection off means the head does not turn toward motion or sound, and HomeKit motion is not raised. Patrol continues while Guard (or the schedule) is on.
+Detection off means the head does not turn toward motion or sound, and HomeKit motion is not raised. The room pattern continues while Sentry (or the schedule) is on.
 
 ## How it works
 
@@ -35,106 +48,52 @@ The Reachy Mini daemon supplies camera frames and the shared ALSA microphone. Th
 
 - A Reachy Mini Wireless with the daemon running, on the same network as the iPhone
 - A Home hub (**HomePod** or **Apple TV**) that stays at home, plus **iCloud+**, for recordings and notifications. After pairing you can still use live view without a hub.
-- `ffmpeg` with libx264 on the robot (live view and recordings need it; snapshots, motion, and the switches work without it)
+- `ffmpeg` with libx264 and SRTP (live view and recordings need both; snapshots, motion, and the switches work without them). On first start the app uses the system binary when it has both, and otherwise downloads a static build into `~/.local/share/reachy-sentry/bin`
 - Python 3.10+ and HAP-python 5.1 or newer
-- Optional: `onnxruntime` for person detection and tracking (already in the robot's apps virtualenv). Without it, the guard falls back to motion only.
-- Optional: `opencv-python-headless` 4.x (`pip install 'reachy-homekit-camera[faces]'`, or into `/venvs/apps_venv` so it survives app wheel reinstalls and reboot) for Haar face detection when enrolling or recognizing a person. Use 4.x, not 5.x (5.x drops the Haar cascade). Install with `--no-deps` on the robot so numpy and onnxruntime stay as they are. Without OpenCV, enrollment uses a center crop.
+- `opencv-python-headless` 4.x for Haar face detection. 5.x drops the Haar cascade, so the package is pinned to `>=4.8,<5`. Without OpenCV, enrollment uses a center crop
+- `onnxruntime` for person detection, pinned to `1.27.0` (the same version Reachy Mini installs). Without it, sentry falls back to motion only
+- `numpy>=2.2.5`, the same floor as Reachy Mini. The store installer can still move numpy to a newer 2.x release inside that range. An exact pin would not match every robot, and a ceiling would downgrade a robot that is already ahead
 
 ## Install
 
-Copy the wheel to the robot and install it into the daemon's apps environment, then start the app:
+Install Reachy Sentry from the Reachy Mini store. The store installs this Hugging Face Space into the robot's apps environment. That is the supported install.
 
-```bash
-scp reachy_homekit_camera-0.1.29-py3-none-any.whl pollen@reachy-mini.local:/tmp/
-ssh pollen@reachy-mini.local
-sudo apt-get install -y ffmpeg
-/venvs/apps_venv/bin/pip install --force-reinstall --no-deps /tmp/reachy_homekit_camera-0.1.29-py3-none-any.whl
-# Optional Haar face detection. Stays in this venv across app reinstalls
-# (`--no-deps`) and reboots. Pin 4.x: 5.x wheels drop the Haar cascade.
-# `--no-deps` keeps the existing numpy and onnxruntime.
-/venvs/apps_venv/bin/pip install 'opencv-python-headless>=4.8,<5' --no-deps
-curl -X POST http://127.0.0.1:8000/api/apps/start-app/reachy_homekit_camera
-```
+The store installs the Python dependencies. It does not install ffmpeg, and the daemon startup-app hook does not run after a power cycle (only on wake or an antenna tap). On first start the app sets those up itself, without sudo, and does not add a boot crontab:
 
-The first install (without `--no-deps`) also pulls HAP-python, Pillow, and qrcode. Numpy, PyYAML, and zeroconf are already required by `reachy-mini`.
+- It keeps the system `ffmpeg` when that binary has libx264 and SRTP. Otherwise it downloads a static GPL build that has both into `~/.local/share/reachy-sentry/bin` and uses that copy
+- It does not change the daemon startup app. Reachy Mini Control owns that choice, including clearing it. A wake or an antenna tap starts this app only when that setting already names it. The hook does not start the app after a power cycle
+- **Run after reboot** on the control page is off until you turn it on. On adds one user crontab `@reboot` line that starts `reachy_sentry` when nothing else is running. Off removes that line. Starting the app does not add the line while the switch is off. The app does not install a systemd unit
 
-To start the app from the Reachy Mini dashboard after a wake (antenna tap), set it as the startup app:
+The project name and the daemon app name are both `reachy_sentry`.
 
-```bash
-curl -X PUT http://127.0.0.1:8000/api/apps/startup-app \
-  -H 'Content-Type: application/json' \
-  -d '{"startup_app":"reachy_homekit_camera"}'
-```
+Installing again from the store does not remove `~/.config/reachy-sentry/config.yaml`, HomeKit pairing, enrolled faces, or anything else under `~/.local/share/reachy-sentry`.
 
-That hook does not run after a power cycle. For boot, add a oneshot that waits for the daemon and starts the app if nothing else is running:
-
-```ini
-# /etc/systemd/system/reachy-guard-autostart.service
-[Unit]
-Description=Start Reachy Guard after boot
-After=reachy-mini-daemon.service network-online.target
-Wants=reachy-mini-daemon.service
-
-[Service]
-Type=oneshot
-User=pollen
-ExecStart=/usr/local/bin/reachy-guard-autostart.sh
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-#!/bin/bash
-# /usr/local/bin/reachy-guard-autostart.sh
-APP=reachy_homekit_camera
-for i in $(seq 1 90); do
-  if curl -sf localhost:8000/api/daemon/status | grep -q '"ready":true'; then break; fi
-  sleep 2
-done
-sleep 5
-for i in $(seq 1 5); do
-  status=$(curl -s localhost:8000/api/apps/current-app-status)
-  if [ "$status" != "null" ] && [ -n "$status" ]; then exit 0; fi
-  curl -s -X POST localhost:8000/api/apps/start-app/$APP && exit 0
-  sleep 10
-done
-exit 1
-```
-
-```bash
-sudo chmod +x /usr/local/bin/reachy-guard-autostart.sh
-sudo systemctl enable --now reachy-guard-autostart.service
-```
-
-The web UI is at `http://reachy-mini.local:8091`. Logs: `sudo journalctl -u reachy-mini-daemon -f`.
-
-On first start, data is migrated from the previous app directory into `~/.local/share/reachy-guard/` (and config into `~/.config/reachy-guard/`) if the new paths do not exist yet.
+The web UI is at `http://reachy-mini.local:8091`. The HomeKit setup code is on that page until the camera is paired. Logs: `journalctl -u reachy-mini-daemon -f`.
 
 ## Pairing
 
-Reachy Guard is a **standalone camera**. Home hubs do not set up Secure Video for a camera hidden behind a HomeKit bridge. Leave `homekit.bridge` at `false`.
+Reachy Sentry is a **standalone camera**. Home hubs do not set up Secure Video for a camera hidden behind a HomeKit bridge. Leave `homekit.bridge` at `false`.
 
 1. Open the web UI and read the setup code, or open `/api/homekit/qr.png`.
 2. In the Home app, add an accessory and use that code.
 3. Set the camera's **Recording Options** to **Stream & Allow Recording**, and turn **Record Audio** on if you want sound on the timeline.
 
-If you previously paired the old bridge accessory, remove it first (Home Hubs & Bridges → the old bridge → Remove Bridge) while that version is still running, then update, pair the new standalone camera, and recreate any automations that used the Guard switch.
+If you previously paired the old bridge accessory, remove it first (Home Hubs & Bridges → the old bridge → Remove Bridge) while that version is still running, then update, pair the new standalone camera, and recreate any automations that used the Sentry switch.
 
 The standalone camera keeps its own HomeKit identity in `homekit-camera.state` and `pairing-camera.json`. `homekit.bridge: true` brings back the old bridge and its pairing files (no Secure Video recordings).
 
 Typical automations (let the on-robot schedule handle hours, with no time condition in Home):
 
-- Last person leaves → turn Guard on
-- Someone comes home → turn Guard off
+- Last person leaves → turn Sentry on
+- Someone comes home → turn Sentry off
 
 That Home automation can also turn Detection on and off the same way. Away mode on the control page can do this from the robot itself (listed Wi-Fi devices, plus `POST /api/presence`). If you use both, the latest change wins. Away mode only turns a switch off if it turned that switch on itself.
 
 ## Configuration
 
-Copy [`config.example.yaml`](config.example.yaml) to `~/.config/reachy-guard/config.yaml`. The web UI writes Guard, Detection, schedule, sensitivity, and Away mode settings back to that file. Without a file, the defaults below apply.
+Copy [`config.example.yaml`](config.example.yaml) to `~/.config/reachy-sentry/config.yaml`. The web UI writes Sentry, Detection, schedule, sensitivity, and Away mode settings back to that file. Room patterns live in `patterns.yaml` beside it, so comments in that file survive a control-page save. Without a file, the defaults below apply.
 
-The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robot, `127.0.0.1` is tried first. `robot.host`, `--host`, or `REACHY_GUARD_HOST` skips the list (use a hostname, not a hard-coded address, unless you have to). Config path: `REACHY_GUARD_CONFIG`. Data directory: `REACHY_GUARD_DATA` (default `~/.local/share/reachy-guard/`).
+The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robot, `127.0.0.1` is tried first. `robot.host`, `--host`, or `REACHY_SENTRY_HOST` skips the list (use a hostname, not a hard-coded address, unless you have to). Config path: `REACHY_SENTRY_CONFIG`. Data directory: `REACHY_SENTRY_DATA` (default `~/.local/share/reachy-sentry/`).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -143,7 +102,7 @@ The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robo
 | `robot.port` | `8000` | Daemon port |
 | `robot.prefer_localhost` | `true` | Try `127.0.0.1` first |
 | `homekit.name` | `Reachy Mini` | Accessory name in Home |
-| `homekit.switch_name` | `Guard` | Duty switch |
+| `homekit.switch_name` | `Sentry` | Duty switch |
 | `homekit.detection_name` | `Detection` | Tracking / notify switch |
 | `homekit.port` | `51827` | HAP port |
 | `homekit.bridge` | `false` | `true` restores the old bridge (no HKSV) |
@@ -174,22 +133,25 @@ The daemon is found at `reachy-mini.local`, then `reachy-mini.home`. On the robo
 | `track.deadzone` / `gain` | `0.12` / `0.7` | How far off-center before a move, and how strongly to follow |
 | `track.move_s` / `visible_s` / `repeat_s` | `0.7` / `1.5` / `60` | Move duration, time in view before locking on, and re-track cooldown |
 | `patrol.interval_s` | `20` | Used when `scan.enabled` is false |
-| `schedule.windows` | `[]` | Optional duty windows; empty means only the Guard switch |
-| `presence.auto_guard` | `false` | Turn Guard and Detection on when away, off when someone is home (only switches Away mode itself turned on) |
+| `schedule.windows` | `[]` | Optional duty windows; empty means only the Sentry switch. A window can name a pattern; a missing pattern counts as sweep |
+| `presence.auto_sentry` | `false` | Turn Sentry and Detection on when away, off when someone is home (only switches Away mode itself turned on) |
 | `presence.grace_s` | `300` | Seconds with no device reply before the robot decides nobody is home |
 | `presence.devices` | `[]` | Local list of `{name, address}` (hostname, address, or MAC). Keep real values in `config.yaml` only |
-| `guard.timezone` | `Europe/Amsterdam` | Time zone for the schedule |
-| `guard.motion_hold_s` | `8` | How long HomeKit motion stays TRUE after a detection |
-| `guard.alert_cooldown_s` | `25` | Minimum gap between detection events |
-| `guard.idle_sleep_s` | `0` | `0` stays awake; a positive number sleeps after that many idle seconds |
-| `guard.sound_triggers_motion` | `true` | Look toward a stable voice direction (does not raise HomeKit motion by itself) |
+| `sentry.timezone` | `Europe/Amsterdam` | Time zone for the schedule |
+| `sentry.pattern_on` | `sweep` | Pattern while the Sentry switch is on |
+| `sentry.pattern_off` | `pet` | Pattern while the switch is off and no window is open |
+| `sentry.run_after_reboot` | `false` | Start again after a power cycle. The control page writes this |
+| `sentry.motion_hold_s` | `8` | How long HomeKit motion stays TRUE after a detection |
+| `sentry.alert_cooldown_s` | `25` | Minimum gap between detection events |
+| `sentry.idle_sleep_s` | `0` | `0` stays awake; a positive number sleeps after that many idle seconds |
+| `sentry.sound_triggers_motion` | `true` | A pattern with `on_sound` may turn toward a stable voice direction (does not raise HomeKit motion by itself) |
 | `faces.threshold` / `max_samples` | `0.82` / `5` | Face match threshold and samples per person |
 | `web.host` / `web.port` | `0.0.0.0` / `8091` | Local web UI (no login — do not port-forward it) |
 | `alert.say` | `false` | Unused; detection never plays sound |
 
 ## Web UI and API
 
-The page at port 8091 is a dark control panel: a live camera hero (only the image updates when a new frame arrives), Guard and Detection switches, a sensitivity slider with Less/More labels, a schedule editor, Away mode (auto-guard when listed phones leave the home Wi-Fi), face enrollment, the HomeKit setup code and QR until the camera is paired, and a **Test recording** button. It has no login.
+The page at port 8091 is a dark control panel: a live camera hero (only the image updates when a new frame arrives), Sentry, Detection, and Run after reboot switches, pattern pickers, a sensitivity slider with Less/More labels, a schedule editor, Away mode (auto-sentry when listed phones leave the home Wi-Fi), face enrollment, the HomeKit setup code and QR until the camera is paired, and a **Test recording** button. It has no login.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -197,18 +159,19 @@ The page at port 8091 is a dark control panel: a live camera hero (only the imag
 | `GET` | `/api/snapshot.jpg` | Latest JPEG |
 | `GET` | `/api/stream.mjpg` | Motion JPEG preview |
 | `GET` | `/api/homekit/qr.png` | Pairing QR (404 once paired) |
-| `GET` | `/api/motion-log?n=500` | Recent motion / command log (`~/.local/share/reachy-guard/motion.jsonl`) |
-| `POST` | `/api/guard` | `{"on": true}` — Guard switch |
+| `GET` | `/api/motion-log?n=500` | Recent motion / command log (`~/.local/share/reachy-sentry/motion.jsonl`) |
+| `POST` | `/api/sentry` | `{"on": true}` — Sentry switch |
 | `POST` | `/api/detection` | `{"on": true}` — Detection switch |
+| `POST` | `/api/run-after-reboot` | `{"on": true}` — start again after a power cycle (user crontab) |
 | `POST` | `/api/schedule` | `{"windows": [...], "timezone": "..."}` |
 | `POST` | `/api/sensitivity` | `{"value": 0.55}` (0–1) |
-| `POST` | `/api/test-recording` | `{"seconds": 12}` — push HomeKit motion TRUE without changing Guard or Detection |
+| `POST` | `/api/test-recording` | `{"seconds": 12}` — push HomeKit motion TRUE without changing Sentry or Detection |
 | `POST` | `/api/faces` | `{"name": "..."}` — enroll the current frame |
 | `DELETE` | `/api/faces/{id}` | Remove an enrolled face |
 | `POST` | `/api/wake` | Wake the robot so you can enroll a face |
 | `POST` | `/api/simulate` | Mock mode only (`kind`: `motion`, `left`, `right`, `unknown`, `known`) |
 
-A detection also stores a small JPEG in `~/.local/share/reachy-guard/events/` (the last 50 are kept).
+A detection also stores a small JPEG in `~/.local/share/reachy-sentry/events/` (the last 50 are kept).
 
 ## Recordings
 
@@ -216,7 +179,7 @@ The accessory offers **1280×720 @ 15 fps** only, with 4000 ms fragments. A 1080
 
 Live view stays 640×480 at 8 fps. A recording is a **separate on-demand encode**: convert to YUV at the source size, scale with `fast_bilinear`, then x264 `ultrafast` / `zerolatency` on one thread (`ref=1`, `rc-lookahead=0`). A measured 15 s 720p@15 clip uses about **68% of a core** (mean; a brief start spike still hits ~110%), down from ~110% mean at 1080p@15. The process is started with `nice 10` and `ionice` class 2 priority 7 so the always-on AAC capture (around 9% of a core) and the detector are not starved. Audio is re-encoded as AAC-LC 32 kHz mono at 32 kbit/s, with a 4 s preroll aligned to the video window.
 
-The last session is written to `~/.local/share/reachy-guard/hksv-dump/` (`00-init.mp4`, fragment files, `combined.mp4`, and `session.json` with packet counts and volume). Turn that off with `camera.dump_recordings: false` or `REACHY_GUARD_DUMP_RECORDING=0`.
+The last session is written to `~/.local/share/reachy-sentry/hksv-dump/` (`00-init.mp4`, fragment files, `combined.mp4`, and `session.json` with packet counts and volume). Turn that off with `camera.dump_recordings: false` or `REACHY_SENTRY_DUMP_RECORDING=0`.
 
 `POST /api/test-recording` is the way to trigger a clip without walking in front of the camera. A stored clip is the hub closing the data stream with reason `NORMAL`.
 
@@ -241,20 +204,21 @@ The last session is written to `~/.local/share/reachy-guard/hksv-dump/` (`00-ini
 
 ```bash
 python3 -m pip install -e '.[dev]'
-python3 -m pytest          # 133 tests at 0.1.29
-python3 -m reachy_homekit_camera --mock
+python3 -m pytest          # 173 tests at 0.1.34
+python3 -m reachy_sentry --mock
 ```
 
 Mock mode has a fake camera and head. The page can simulate motion and a voice on the left or right.
 
 ```bash
-python3 -m reachy_homekit_camera enroll --name Alex --image photo.jpg
+python3 -m reachy_sentry enroll --name Alex --image photo.jpg
 ```
 
 | Path | Role |
 | --- | --- |
-| `reachy_homekit_camera/main.py` | Reachy Mini app entry |
-| `runtime.py` | Guard loop, rings, test recording |
+| `reachy_sentry/main.py` | Reachy Mini app entry |
+| `support.py` | First-start ffmpeg and reboot crontab |
+| `runtime.py` | Sentry loop, rings, test recording |
 | `homekit.py` / `homekit_access.py` | HAP accessory and data-stream logging |
 | `recording.py` | On-demand ffmpeg fMP4 session |
 | `persons.py` / `tracking.py` / `scan.py` | Detector, follow, ±90° sweep |
@@ -272,5 +236,7 @@ There is no robot and no Home hub in the CI workspace. Tests cover the schedule 
 - Person detection downloads YOLOX-nano once into the data directory (Apache-2.0, SHA-256 checked) and then stays offline.
 - Colors assume the camera is BGR. If the SDK ever delivers RGB, colors in Home will be swapped.
 - The web UI has no login. Anyone on the LAN can see the setup code until pairing and can enroll faces.
+- **Run after reboot** is off until the control page turns it on. Off means no user crontab line starts the app after a power cycle. Starting Reachy Sentry does not set or clear the daemon startup app. The app does not install a systemd unit.
+- The static ffmpeg is downloaded only when the system binary lacks libx264 or SRTP, and only for aarch64 and x86_64. The download needs a network that one time. If it fails, snapshots and the switches still work.
 
 This repository does not include a license file.
