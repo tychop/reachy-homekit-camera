@@ -106,12 +106,14 @@ def _pose_step(
         yaw_deg=float(yaw),
         pitch_deg=float(pitch),
         body_yaw_deg=None if body is None else float(body),
+        z_mm=0.0,
         antennas_deg=antennas,
         move_s=float(move_s),
         hold_s=float(hold_s),
         yaw_set=True,
         pitch_set=True,
         body_set=body is not None,
+        z_set=True,
         antennas_set=True,
     )
 
@@ -179,12 +181,14 @@ def side_hold_steps() -> tuple[Step, ...]:
                 yaw_deg=step.yaw_deg,
                 pitch_deg=step.pitch_deg,
                 body_yaw_deg=step.body_yaw_deg,
+                z_mm=0.0,
                 antennas_deg=step.antennas_deg,
                 move_s=step.move_s,
                 hold_s=hold,
                 yaw_set=True,
                 pitch_set=True,
                 body_set=True,
+                z_set=True,
                 antennas_set=True,
             )
         )
@@ -210,11 +214,14 @@ def occasional_scan_steps() -> tuple[Step, ...]:
 # that is not the sleep pose. Pitch stays 0 so the head stays level.
 CURIOUS_REST_Z_MM = -20.0
 CURIOUS_NORMAL_Z_MM = 0.0
-# SDK antenna order is [right, left]. Sleep uses [-3.05, 3.05] radians because
-# the two joints are mirrored. Both ears down follows that sign. The opposite
-# sign raises them. Both-negative would drop one ear and lift the other.
-CURIOUS_EARS_DOWN = (-35.0, 35.0)
-CURIOUS_EARS_UP = (25.0, -25.0)
+# SDK antenna order is [right, left]. 0° is vertical: the tip is above the head.
+# INIT_ANTENNAS is about [-10, 10] degrees, a small offset from that vertical
+# pose so the ears do not shake. SLEEP_ANTENNAS is [-3.05, 3.05] radians,
+# about [-175, 175] degrees, which folds the ears down below the head.
+# [-35, 35] is the sleep sign but only a small step off vertical, so the ears
+# still point up. 130° is well past horizontal and short of the sleep fold.
+CURIOUS_EARS_DOWN = (-130.0, 130.0)
+CURIOUS_EARS_UP = (-10.0, 10.0)
 
 
 def pet_steps() -> tuple[Step, ...]:
@@ -251,10 +258,10 @@ def curious_pet_glance() -> Glance:
 
     return Glance(
         after_s=(8.0, 32.0),
-        yaw_deg=(-15.0, 15.0),
-        antenna_deg=(4.0, 12.0),
-        move_s=1.2,
-        hold_s=2.5,
+        yaw_deg=(-40.0, 40.0),
+        antenna_deg=(30.0, 55.0),
+        move_s=1.5,
+        hold_s=5.0,
     )
 
 
@@ -363,8 +370,9 @@ def builtin_patterns_text() -> str:
     lines = [
         "# z_mm is vertical height. 0 is the normal height. -20 is a small drop.",
         "# The SDK sleep pose is about -44 mm and also tilts. This drop does not tilt.",
-        "# Antennas are [right, left] degrees. The joints are mirrored.",
-        "# Both ears down follows the sleep sign, [-35, 35]. Raised is the opposite, [25, -25].",
+        "# Antennas are [right, left] degrees. 0 is vertical, ears up.",
+        "# Ears down is [-130, 130], toward the sleep pose near [-175, 175], not the small [-35, 35] offset.",
+        "# Ears up for a sound is [-10, 10], the SDK upright offset.",
         "# glance_after_s, glance_yaw_deg, and glance_antenna_deg are low then high.",
         "# A glance picks one yaw inside that range after a random wait. It is not a fixed left/right list.",
         "# A field left out of a step keeps the current pose.",
@@ -433,7 +441,48 @@ def curious_pet_is_pitched_rest(pattern: Pattern) -> bool:
 
 
 def curious_pet_needs_replacement(pattern: Pattern) -> bool:
-    return curious_pet_has_side_looks(pattern) or curious_pet_is_pitched_rest(pattern)
+    return (
+        curious_pet_has_side_looks(pattern)
+        or curious_pet_is_pitched_rest(pattern)
+        or curious_pet_is_short_ears(pattern)
+    )
+
+
+def _near(value: float | None, expected: float, tol: float = 0.6) -> bool:
+    return value is not None and abs(value - expected) < tol
+
+
+def _antennas_near(pair: tuple[float, float] | None, expected: tuple[float, float]) -> bool:
+    return pair is not None and _near(pair[0], expected[0]) and _near(pair[1], expected[1])
+
+
+def _is_previous_short_ear_rest(pattern: Pattern) -> bool:
+    """The 0.1.34 rest: z -20, pitch 0, antennas [-35, 35], small glance bounds."""
+
+    glance = pattern.glance
+    if glance is None or len(pattern.steps) != 1:
+        return False
+    if not (
+        _near(glance.after_s[0], 8)
+        and _near(glance.after_s[1], 32)
+        and _near(glance.yaw_deg[0], -15)
+        and _near(glance.yaw_deg[1], 15)
+        and _near(glance.antenna_deg[0], 4)
+        and _near(glance.antenna_deg[1], 12)
+    ):
+        return False
+    rest = pattern.steps[0]
+    return _near(rest.z_mm, -20) and _near(rest.pitch_deg, 0) and _antennas_near(rest.antennas_deg, (-35.0, 35.0))
+
+
+def curious_pet_is_short_ears(pattern: Pattern) -> bool:
+    if not _is_previous_short_ear_rest(pattern) or not pattern.on_sound:
+        return False
+    return any(_antennas_near(step.antennas_deg, (25.0, -25.0)) for step in pattern.on_sound)
+
+
+def pet_is_short_ears(pattern: Pattern) -> bool:
+    return _is_previous_short_ear_rest(pattern) and pattern.on_sound is None
 
 
 def pet_is_old(pattern: Pattern) -> bool:
@@ -447,6 +496,63 @@ def pet_is_old(pattern: Pattern) -> bool:
         step.pitch_set and step.pitch_deg is not None and abs(step.pitch_deg + 4.0) < 0.5
         for step in pattern.steps
     )
+
+
+def _insert_normal_height(line: str) -> str:
+    """Add z_mm: 0 to one flow-style step. A step that already sets it is unchanged."""
+
+    code, marker, comment = line.partition("#")
+    if "z_mm" in code or "{" not in code or "}" not in code:
+        return line
+    closing = code.rfind("}")
+    prefix = code[:closing].rstrip()
+    joiner = "" if prefix.endswith("{") else ", "
+    updated = prefix + joiner + "z_mm: 0" + code[closing:]
+    if marker:
+        return updated + marker + comment
+    return updated
+
+
+def fill_omitted_height(text: str) -> str:
+    """Command normal height where a non-pet step left z_mm out.
+
+    Pet and curious-pet are skipped, so their lowered rest stays. A step that
+    already writes z_mm is not changed. Comments stay where they are.
+    """
+
+    lines = text.splitlines()
+    current: str | None = None
+    in_list = False
+    list_indent = 0
+    updated: list[str] = []
+    for line in lines:
+        code = line.split("#", 1)[0]
+        if not code.strip():
+            updated.append(line)
+            continue
+        indent = len(code) - len(code.lstrip(" "))
+        stripped = code.strip()
+        if indent <= 2 and stripped.endswith(":") and not stripped.startswith("-"):
+            current = stripped[:-1].strip()
+            in_list = False
+            updated.append(line)
+            continue
+        if current in {"pet", "curious-pet"}:
+            updated.append(line)
+            continue
+        if stripped in {"steps:", "on_sound:"}:
+            in_list = True
+            list_indent = indent
+            updated.append(line)
+            continue
+        if in_list and indent <= list_indent and not stripped.startswith("-"):
+            in_list = False
+        if in_list and stripped.startswith("-"):
+            updated.append(_insert_normal_height(line))
+            continue
+        updated.append(line)
+    suffix = "\n" if text.endswith("\n") else ""
+    return "\n".join(updated) + suffix
 
 
 def replace_pattern_block(text: str, name: str, block: str) -> str:
@@ -850,8 +956,9 @@ class PatternBook:
         if current is not None and curious_pet_needs_replacement(current):
             rewritten = replace_pattern_block(rewritten, "curious-pet", curious_pet_yaml_block())
         old_pet = parsed.get("pet")
-        if old_pet is not None and pet_is_old(old_pet):
+        if old_pet is not None and (pet_is_old(old_pet) or pet_is_short_ears(old_pet)):
             rewritten = replace_pattern_block(rewritten, "pet", pattern_yaml_block("pet"))
+        rewritten = fill_omitted_height(rewritten)
         if rewritten != text:
             self.path.write_text(rewritten, encoding="utf-8")
             try:

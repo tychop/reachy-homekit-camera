@@ -91,22 +91,27 @@ def test_each_builtin_pattern_is_an_explicit_step_list():
     assert len(curious.steps) == 1
     rest = curious.steps[0]
     assert rest.pitch_deg == 0 and rest.z_mm == -20
-    assert rest.antennas_deg == (-35.0, 35.0)
+    assert rest.antennas_deg == (-130.0, 130.0)
     assert all(step.yaw_deg in {None, 0.0} for step in curious.steps)
     assert curious.glance is not None
     assert curious.glance.after_s[0] < curious.glance.after_s[1]
-    assert curious.glance.yaw_deg == (-15.0, 15.0)
+    assert curious.glance.yaw_deg == (-40.0, 40.0)
     sound = curious.on_sound
     assert sound is not None and len(sound) == 3
-    assert sound[0].pitch_deg == 0 and sound[0].z_mm == 0 and sound[0].antennas_deg == (25.0, -25.0)
+    assert sound[0].pitch_deg == 0 and sound[0].z_mm == 0 and sound[0].antennas_deg == (-10.0, 10.0)
     assert sound[1].turn_to_sound and sound[1].pitch_deg == 0 and sound[1].z_mm == 0
     assert sound[2].pitch_deg == 0 and sound[2].z_mm == -20
-    assert sound[2].antennas_deg == (-35.0, 35.0) and sound[2].yaw_deg == 0
+    assert sound[2].antennas_deg == (-130.0, 130.0) and sound[2].yaw_deg == 0
 
     assert patterns["static"].on_sound is None
     assert len(patterns["static"].steps) == 1
     assert patterns["static"].steps[0].yaw_deg == 0
-    assert "Both ears down" in builtin_patterns_text()
+    assert "Ears down is [-130, 130]" in builtin_patterns_text()
+    for name, pattern in patterns.items():
+        if name in {"pet", "curious-pet"}:
+            assert pattern.steps[0].z_mm == -20
+            continue
+        assert all(step.z_set and step.z_mm == 0 for step in pattern.steps)
 
 
 def test_a_missing_field_keeps_the_current_value():
@@ -166,7 +171,7 @@ def test_on_sound_turns_toward_the_measured_direction_and_a_missing_list_does_no
     player = PatternPlayer(pet)
     assert player.begin_sound(0.0, 42.0) is True
     first = player.due(0.0)
-    assert first.antennas_deg == (25.0, -25.0)
+    assert first.antennas_deg == (-10.0, 10.0)
     assert first.yaw_deg is None
     second = player.due(first.move_s + first.hold_s)
     assert second.yaw_deg == 42.0
@@ -307,7 +312,7 @@ def test_curious_pet_sound_reaction_runs_with_detection_off():
     assert decision.head is not None and decision.head.kind == "pattern"
     assert decision.head.pitch_deg == 0
     assert decision.head.z_mm == 0
-    assert decision.head.antennas_deg == (25.0, -25.0)
+    assert decision.head.antennas_deg == (-10.0, 10.0)
     assert not decision.motion_latched
     assert not decision.tracking
     quiet = SentryController(SentrySettings(schedule=Schedule("Europe/Amsterdam", ())))
@@ -412,10 +417,11 @@ def test_curious_pet_glances_are_random_and_stay_low():
     assert glance is not None
     assert glance.pitch_deg == 0 and glance.z_mm == -20
     assert pattern.glance.yaw_deg[0] <= glance.yaw_deg <= pattern.glance.yaw_deg[1]
-    assert abs(glance.yaw_deg) != 20
+    assert abs(glance.yaw_deg) <= 40
+    assert abs(glance.antennas_deg[0] + 130) >= 30
     back = first.due(first.next_mono)
     assert back is not None and back.yaw_deg == 0 and back.z_mm == -20
-    assert back.antennas_deg == (-35.0, 35.0)
+    assert back.antennas_deg == (-130.0, 130.0)
     other_glance = second.due(second.idle_until)
     assert other_glance is not None and other_glance.yaw_deg != glance.yaw_deg
 
@@ -449,9 +455,136 @@ def test_old_pet_block_is_replaced_and_other_patterns_stay(tmp_path):
     pet = book.patterns["pet"]
     assert pet.on_sound is None
     assert pet.steps[0].z_mm == -20 and pet.steps[0].pitch_deg == 0
-    assert pet.steps[0].antennas_deg == (-35.0, 35.0)
+    assert pet.steps[0].antennas_deg == (-130.0, 130.0)
     assert pet.glance is not None and pet.glance.after_s == (8.0, 32.0)
     assert "pitch_deg: -4" not in text
     assert "turn_to_sound" not in text
     quiet = PatternPlayer(pet)
     assert quiet.begin_sound(0.0, 10.0) is False
+
+
+def test_saved_short_ear_pet_blocks_update_and_a_hand_edit_stays(tmp_path):
+    path = tmp_path / "patterns.yaml"
+    path.write_text(
+        "# outside\n"
+        "patterns:\n"
+        "  sweep:\n"
+        "    # mine\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 4, pitch_deg: 1, body_yaw_deg: 0, antennas_deg: [0, 0], move_s: 1, hold_s: 3}\n"
+        "  pet:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -20, antennas_deg: [-35, 35], move_s: 1.5, hold_s: 2}\n"
+        "    glance_after_s: [8, 32]\n"
+        "    glance_yaw_deg: [-15, 15]\n"
+        "    glance_antenna_deg: [4, 12]\n"
+        "    glance_move_s: 1.2\n"
+        "    glance_hold_s: 2.5\n"
+        "  curious-pet:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -20, antennas_deg: [-35, 35], move_s: 1.5, hold_s: 2}\n"
+        "    on_sound:\n"
+        "      - {pitch_deg: 0, z_mm: 0, antennas_deg: [25, -25], move_s: 0.8}\n"
+        "      - {turn_to_sound: true, pitch_deg: 0, z_mm: 0, antennas_deg: [25, -25], move_s: 1.2, hold_s: 5}\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -20, antennas_deg: [-35, 35], move_s: 1.5}\n"
+        "    glance_after_s: [8, 32]\n"
+        "    glance_yaw_deg: [-15, 15]\n"
+        "    glance_antenna_deg: [4, 12]\n"
+        "    glance_move_s: 1.2\n"
+        "    glance_hold_s: 2.5\n"
+        "  static:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 7, pitch_deg: 0, body_yaw_deg: 0, antennas_deg: [1, 1], move_s: 1, hold_s: 9}\n",
+        encoding="utf-8",
+    )
+    book = PatternBook(path)
+    book.ensure()
+    text = path.read_text(encoding="utf-8")
+    assert "# outside" in text and "# mine" in text
+    assert "yaw_deg: 4" in text and "yaw_deg: 7" in text
+    assert book.patterns["pet"].steps[0].antennas_deg == (-130.0, 130.0)
+    assert book.patterns["pet"].on_sound is None
+    assert book.patterns["curious-pet"].steps[0].antennas_deg == (-130.0, 130.0)
+    assert book.patterns["curious-pet"].on_sound[0].antennas_deg == (-10.0, 10.0)
+    assert "antennas_deg: [-35, 35]" not in text
+
+    edited = tmp_path / "edited.yaml"
+    edited.write_text(
+        "patterns:\n"
+        "  pet:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -20, antennas_deg: [-35, 35], move_s: 1.5, hold_s: 2}\n"
+        "    glance_after_s: [8, 32]\n"
+        "    glance_yaw_deg: [-12, 12]\n"
+        "    glance_antenna_deg: [4, 12]\n"
+        "    glance_move_s: 1.2\n"
+        "    glance_hold_s: 2.5\n",
+        encoding="utf-8",
+    )
+    kept = PatternBook(edited)
+    kept.ensure()
+    assert kept.patterns["pet"].steps[0].antennas_deg == (-35.0, 35.0)
+    assert kept.patterns["pet"].glance.yaw_deg == (-12.0, 12.0)
+
+
+def test_saved_patterns_without_height_command_normal_height(tmp_path):
+    path = tmp_path / "patterns.yaml"
+    path.write_text(
+        "# keep this note\n"
+        "patterns:\n"
+        "  sweep:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: -90, pitch_deg: 0, body_yaw_deg: -90, antennas_deg: [0, 0], move_s: 1, hold_s: 3}\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -8, antennas_deg: [0, 0], move_s: 1, hold_s: 3}\n"
+        "  lawnmower:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: -90, pitch_deg: 8, body_yaw_deg: -90, antennas_deg: [0, 0], move_s: 1, hold_s: 3}\n"
+        "  static:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, antennas_deg: [0, 0], move_s: 1, hold_s: 60}\n"
+        "  pet:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -20, antennas_deg: [-130, 130], move_s: 1.5, hold_s: 2}\n"
+        "    glance_after_s: [8, 32]\n"
+        "    glance_yaw_deg: [-40, 40]\n"
+        "    glance_antenna_deg: [30, 55]\n"
+        "    glance_move_s: 1.5\n"
+        "    glance_hold_s: 5\n"
+        "  curious-pet:\n"
+        "    loop: true\n"
+        "    steps:\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -20, antennas_deg: [-130, 130], move_s: 1.5, hold_s: 2}\n"
+        "    on_sound:\n"
+        "      - {pitch_deg: 0, z_mm: 0, antennas_deg: [-10, 10], move_s: 0.8}\n"
+        "      - {turn_to_sound: true, pitch_deg: 0, z_mm: 0, move_s: 1.2, hold_s: 5}\n"
+        "      - {yaw_deg: 0, pitch_deg: 0, body_yaw_deg: 0, z_mm: -20, antennas_deg: [-130, 130], move_s: 1.5}\n"
+        "    glance_after_s: [8, 32]\n"
+        "    glance_yaw_deg: [-40, 40]\n"
+        "    glance_antenna_deg: [30, 55]\n"
+        "    glance_move_s: 1.5\n"
+        "    glance_hold_s: 5\n",
+        encoding="utf-8",
+    )
+    book = PatternBook(path)
+    book.ensure()
+    text = path.read_text(encoding="utf-8")
+    assert "# keep this note" in text
+    assert book.patterns["sweep"].steps[0].z_mm == 0
+    assert book.patterns["sweep"].steps[1].z_mm == -8
+    assert book.patterns["lawnmower"].steps[0].z_mm == 0
+    assert book.patterns["static"].steps[0].z_mm == 0
+    assert book.patterns["pet"].steps[0].z_mm == -20
+    assert book.patterns["curious-pet"].steps[0].z_mm == -20
+    assert book.patterns["curious-pet"].on_sound[0].z_mm == 0
+    assert book.patterns["curious-pet"].on_sound[2].z_mm == -20
+    assert "z_mm: -8" in text
+    assert text.count("z_mm: 0") >= 2

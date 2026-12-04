@@ -204,7 +204,7 @@ The last session is written to `~/.local/share/reachy-sentry/hksv-dump/` (`00-in
 
 ```bash
 python3 -m pip install -e '.[dev]'
-python3 -m pytest          # 173 tests at 0.1.34
+python3 -m pytest          # 175 tests at 0.1.36
 python3 -m reachy_sentry --mock
 ```
 

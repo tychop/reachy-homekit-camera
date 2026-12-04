@@ -1,6 +1,6 @@
 [project]
 name = "reachy_sentry"
-version = "0.1.34"
+version = "0.1.36"
 description = "Reachy Sentry: Reachy Mini Wireless as a HomeKit camera with a sentry schedule."
 readme = "README.md"
 requires-python = ">=3.10"
